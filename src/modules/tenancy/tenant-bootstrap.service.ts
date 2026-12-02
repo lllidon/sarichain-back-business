@@ -1,0 +1,77 @@
+import { Injectable } from '@nestjs/common';
+import { Connection } from 'mongoose';
+import { ConfigService } from '@nestjs/config';
+
+const defaultUnits = [
+  { code: 'piece', name: 'عدد', dimension: 'count' },
+  { code: 'kg', name: 'کیلوگرم', dimension: 'mass' },
+  { code: 'g', name: 'گرم', dimension: 'mass' },
+  { code: 'ton', name: 'تن', dimension: 'mass' },
+  { code: 'liter', name: 'لیتر', dimension: 'volume' },
+  { code: 'ml', name: 'میلی‌لیتر', dimension: 'volume' },
+  { code: 'box', name: 'کارتن', dimension: 'package' },
+  { code: 'pack', name: 'بسته', dimension: 'package' },
+  { code: 'meter', name: 'متر', dimension: 'length' },
+];
+
+const defaultAccounts = [
+  { code: '1100', name: 'صندوق و بانک', type: 'asset' },
+  { code: '1200', name: 'حساب‌های دریافتنی', type: 'asset' },
+  { code: '1300', name: 'موجودی کالا', type: 'asset' },
+  { code: '2100', name: 'مالیات پرداختنی', type: 'liability' },
+  { code: '2200', name: 'حساب‌های پرداختنی', type: 'liability' },
+  { code: '3000', name: 'سرمایه', type: 'equity' },
+  { code: '4100', name: 'فروش کالا', type: 'income' },
+  { code: '5100', name: 'بهای تمام‌شده کالای فروش‌رفته', type: 'expense' },
+  { code: '5200', name: 'تخفیفات فروش', type: 'expense' },
+];
+
+@Injectable()
+export class TenantBootstrapService {
+  constructor(private readonly config: ConfigService) {}
+
+  async ensure(connection: Connection, businessName: string): Promise<void> {
+    const db = connection.db;
+    if (!db) throw new Error('Tenant database connection is not ready.');
+
+    const units = db.collection('units');
+    const warehouses = db.collection('warehouses');
+    const accounts = db.collection('chart_of_accounts');
+    const settings = db.collection('business_settings');
+
+    await Promise.all([
+      units.createIndex({ code: 1 }, { unique: true }),
+      warehouses.createIndex({ code: 1 }, { unique: true }),
+      accounts.createIndex({ code: 1 }, { unique: true }),
+      settings.createIndex({ _id: 1 }, { unique: true }),
+    ]);
+
+    await Promise.all(defaultUnits.map(unit =>
+      units.updateOne({ code: unit.code }, { $setOnInsert: { ...unit, isActive: true, createdAt: new Date() } }, { upsert: true }),
+    ));
+    await warehouses.updateOne(
+      { code: 'MAIN' },
+      { $setOnInsert: { code: 'MAIN', name: 'انبار اصلی', description: 'انبار پیش‌فرض کسب‌وکار', isDefault: true, isActive: true, createdAt: new Date() } },
+      { upsert: true },
+    );
+    await Promise.all(defaultAccounts.map(account =>
+      accounts.updateOne({ code: account.code }, { $setOnInsert: { ...account, isSystem: true, isActive: true, createdAt: new Date() } }, { upsert: true }),
+    ));
+    await settings.updateOne(
+      { _id: 'default' },
+      { $setOnInsert: {
+        businessName,
+        currencyCode: this.config.get<string>('BUSINESS_DEFAULT_CURRENCY', 'IRR'),
+        currencyScale: 1,
+        taxRateBps: 0,
+        priceTiers: [
+          { code: 'retail', name: 'خرده‌فروشی', sort: 1 },
+          { code: 'wholesale', name: 'عمده‌فروشی', sort: 2 },
+          { code: 'contract', name: 'قراردادی', sort: 3 },
+        ],
+        createdAt: new Date(),
+      } },
+      { upsert: true },
+    );
+  }
+}

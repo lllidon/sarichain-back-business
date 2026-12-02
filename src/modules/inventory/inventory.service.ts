@@ -1,0 +1,329 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { isObjectIdOrHexString } from 'mongoose';
+import { tenantModel } from '../../common/tenant-model';
+import { TenantRequest } from '../../common/tenant-request';
+import { BusinessProductSchema } from '../catalog/catalog.schemas';
+import { InventoryAdjustmentDto, InventoryReceiptDto, InventoryTransferDto, WarehouseDto } from './inventory.dto';
+import { InventoryBalanceSchema, InventoryMovementSchema, WarehouseSchema } from './inventory.schemas';
+
+@Injectable()
+export class InventoryService {
+  async listWarehouses(request: TenantRequest) {
+    const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
+    return warehouses.find({ archivedAt: null }).sort({ isDefault: -1, name: 1 }).lean().exec();
+  }
+
+  async createWarehouse(request: TenantRequest, input: WarehouseDto) {
+    const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
+    await warehouses.init();
+    try {
+      return await warehouses.create({ ...input, code: input.code.trim().toUpperCase(), isActive: true });
+    } catch (error) {
+      if (this.isDuplicateKey(error)) throw new ConflictException('کد انبار تکراری است.');
+      throw error;
+    }
+  }
+
+  async updateWarehouse(request: TenantRequest, id: string, input: Partial<WarehouseDto>) {
+    if (!isObjectIdOrHexString(id)) throw new NotFoundException('انبار پیدا نشد.');
+    const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
+    const warehouse = await warehouses.findOne({ _id: id, archivedAt: null }).exec();
+    if (!warehouse) throw new NotFoundException('انبار پیدا نشد.');
+    warehouse.set(Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)));
+    try {
+      return await warehouse.save();
+    } catch (error) {
+      if (this.isDuplicateKey(error)) throw new ConflictException('کد انبار تکراری است.');
+      throw error;
+    }
+  }
+
+  async archiveWarehouse(request: TenantRequest, id: string) {
+    const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
+    const warehouse = await warehouses.findOne({ _id: id, archivedAt: null }).exec();
+    if (!warehouse) throw new NotFoundException('انبار پیدا نشد.');
+    if (warehouse.isDefault) throw new ConflictException('انبار پیش‌فرض قابل غیرفعال‌سازی نیست.');
+    const balances = tenantModel<any>(request.tenantConnection, 'InventoryBalance', InventoryBalanceSchema, 'inventory_balances');
+    const stock = await balances.findOne({ warehouseId: warehouse._id, quantityBase: { $ne: 0 } }).lean().exec();
+    if (stock) throw new ConflictException('انبار دارای موجودی است؛ ابتدا موجودی را منتقل کنید.');
+    warehouse.isActive = false;
+    warehouse.archivedAt = new Date();
+    await warehouse.save();
+    return { success: true };
+  }
+
+  async listBalances(request: TenantRequest, warehouseId?: string, productId?: string) {
+    const balances = tenantModel<any>(request.tenantConnection, 'InventoryBalance', InventoryBalanceSchema, 'inventory_balances');
+    const filter = {
+      ...(warehouseId && { warehouseId }),
+      ...(productId && { productId }),
+    };
+    return balances.find(filter).sort({ warehouseId: 1, productId: 1 }).lean().exec();
+  }
+
+  async listMovements(request: TenantRequest, productId?: string, warehouseId?: string, page = 1, limit = 50) {
+    const movements = tenantModel<any>(request.tenantConnection, 'InventoryMovement', InventoryMovementSchema, 'inventory_movements');
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(100, Math.max(1, limit));
+    const filter = {
+      ...(productId && { productId }),
+      ...(warehouseId && { warehouseId }),
+    };
+    const [items, total] = await Promise.all([
+      movements.find(filter).sort({ createdAt: -1, _id: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).lean().exec(),
+      movements.countDocuments(filter).exec(),
+    ]);
+    return { items, total, page: safePage, limit: safeLimit };
+  }
+
+  async receive(request: TenantRequest, input: InventoryReceiptDto) {
+    const product = await this.getProduct(request, input.productId);
+    await this.getWarehouse(request, input.warehouseId);
+    const quantityBase = this.toBaseQuantity(product, input.quantity, input.unitCode);
+    const factor = quantityBase / input.quantity;
+    const unitCostBase = factor > 0 ? Math.round(input.unitCostMinor / factor) : input.unitCostMinor;
+    return this.postMovement(request, {
+      productId: input.productId,
+      warehouseId: input.warehouseId,
+      type: 'receipt',
+      quantityDeltaBase: quantityBase,
+      unitCostMinor: unitCostBase,
+      idempotencyKey: input.idempotencyKey,
+      reason: input.reason,
+      actorId: request.actor.id,
+    });
+  }
+
+  async adjust(request: TenantRequest, input: InventoryAdjustmentDto) {
+    const product = await this.getProduct(request, input.productId);
+    await this.getWarehouse(request, input.warehouseId);
+    const quantityBase = this.toBaseQuantity(product, Math.abs(input.quantityDelta), input.unitCode) * Math.sign(input.quantityDelta);
+    if (!quantityBase) throw new BadRequestException('مقدار اصلاح موجودی نمی‌تواند صفر باشد.');
+    return this.postMovement(request, {
+      productId: input.productId,
+      warehouseId: input.warehouseId,
+      type: 'adjustment',
+      quantityDeltaBase: quantityBase,
+      unitCostMinor: 0,
+      idempotencyKey: input.idempotencyKey,
+      reason: input.reason,
+      actorId: request.actor.id,
+    });
+  }
+
+  async transfer(request: TenantRequest, input: InventoryTransferDto) {
+    if (input.fromWarehouseId === input.toWarehouseId) throw new BadRequestException('انبار مبدأ و مقصد باید متفاوت باشند.');
+    const product = await this.getProduct(request, input.productId);
+    await this.getWarehouse(request, input.fromWarehouseId);
+    await this.getWarehouse(request, input.toWarehouseId);
+    const quantityBase = this.toBaseQuantity(product, input.quantity, input.unitCode);
+    const transferId = input.idempotencyKey;
+    const source = await this.postMovement(request, {
+      productId: input.productId,
+      warehouseId: input.fromWarehouseId,
+      type: 'transfer_out',
+      quantityDeltaBase: -quantityBase,
+      unitCostMinor: 0,
+      idempotencyKey: transferId + ':out',
+      referenceType: 'warehouse_transfer',
+      referenceId: transferId,
+      reason: input.reason,
+      actorId: request.actor.id,
+    });
+    const destination = await this.postMovement(request, {
+      productId: input.productId,
+      warehouseId: input.toWarehouseId,
+      type: 'transfer_in',
+      quantityDeltaBase: quantityBase,
+      unitCostMinor: Number(source.unitCostMinor ?? 0),
+      idempotencyKey: transferId + ':in',
+      referenceType: 'warehouse_transfer',
+      referenceId: transferId,
+      reason: input.reason,
+      actorId: request.actor.id,
+    });
+    return { transferId, source, destination };
+  }
+
+  async postMovement(
+    request: TenantRequest,
+    input: {
+      productId: string;
+      warehouseId: string;
+      type: 'opening' | 'receipt' | 'adjustment' | 'sale' | 'return' | 'transfer_in' | 'transfer_out' | 'reversal';
+      quantityDeltaBase: number;
+      unitCostMinor: number;
+      idempotencyKey: string;
+      referenceType?: string;
+      referenceId?: string;
+      reason?: string;
+      actorId: string;
+    },
+  ) {
+    const balances = tenantModel<any>(request.tenantConnection, 'InventoryBalance', InventoryBalanceSchema, 'inventory_balances');
+    const movements = tenantModel<any>(request.tenantConnection, 'InventoryMovement', InventoryMovementSchema, 'inventory_movements');
+    await movements.init();
+
+    const existing = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
+    if (existing?.status === 'applied') return existing;
+    const balance = await balances.findOneAndUpdate(
+      { productId: input.productId, warehouseId: input.warehouseId },
+      { $setOnInsert: { productId: input.productId, warehouseId: input.warehouseId, quantityBase: 0, averageCostMinor: 0, version: 0 } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    ).exec();
+
+    const lockToken = randomUUID();
+    const now = new Date();
+    const locked = await balances.findOneAndUpdate(
+      {
+        _id: balance._id,
+        $or: [
+          { lockExpiresAt: { $exists: false } },
+          { lockExpiresAt: null },
+          { lockExpiresAt: { $lt: now } },
+        ],
+      },
+      { $set: { lockToken, lockExpiresAt: new Date(now.getTime() + 20_000) } },
+      { new: true },
+    ).exec();
+    if (!locked) throw new ConflictException('عملیات موجودی دیگری در حال انجام است؛ دوباره تلاش کنید.');
+
+    try {
+      await this.reconcilePending(locked, movements, balances, lockToken);
+      const current = await balances.findById(locked._id).exec();
+      if (!current) throw new ConflictException('مانده انبار پیدا نشد.');
+
+      const retry = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
+      if (retry?.status === 'applied') return retry;
+      if (retry?.status === 'pending') {
+        await this.applyPending(retry, current, balances, movements, lockToken);
+        return movements.findById(retry._id).lean().exec();
+      }
+
+      const delta = this.roundQuantity(input.quantityDeltaBase);
+      const nextQuantity = this.roundQuantity(Number(current.quantityBase) + delta);
+      if (nextQuantity < -0.000001) throw new ConflictException('موجودی قابل فروش یا انتقال کافی نیست.');
+
+      const currentQuantity = Math.max(0, Number(current.quantityBase));
+      let averageCostMinor = Number(current.averageCostMinor ?? 0);
+      if (delta > 0 && input.unitCostMinor > 0) {
+        averageCostMinor = Math.round(
+          ((currentQuantity * averageCostMinor) + (delta * input.unitCostMinor)) / Math.max(nextQuantity, 0.000001),
+        );
+      }
+
+      const movement = await movements.create({
+        productId: input.productId,
+        warehouseId: input.warehouseId,
+        type: input.type,
+        quantityDeltaBase: delta,
+        unitCostMinor: input.unitCostMinor || averageCostMinor,
+        idempotencyKey: input.idempotencyKey,
+        beforeVersion: Number(current.version),
+        afterVersion: Number(current.version) + 1,
+        status: 'pending',
+        referenceType: input.referenceType,
+        referenceId: input.referenceId,
+        actorId: input.actorId,
+        reason: input.reason,
+      });
+      await this.applyPending(movement, current, balances, movements, lockToken, averageCostMinor);
+      return movements.findById(movement._id).lean().exec();
+    } catch (error) {
+      if (this.isDuplicateKey(error)) {
+        const duplicate = await movements.findOne({ idempotencyKey: input.idempotencyKey }).lean().exec();
+        if (duplicate?.status === 'applied') return duplicate;
+      }
+      throw error;
+    } finally {
+      await balances.updateOne({ _id: balance._id, lockToken }, { $unset: { lockToken: 1, lockExpiresAt: 1 } });
+    }
+  }
+
+  private async reconcilePending(balance: any, movements: any, balances: any, lockToken: string) {
+    const pending = await movements.find({
+      productId: balance.productId,
+      warehouseId: balance.warehouseId,
+      status: 'pending',
+    }).sort({ beforeVersion: 1, createdAt: 1 }).exec();
+    for (const movement of pending) {
+      const current = await balances.findById(balance._id).exec();
+      if (!current) throw new ConflictException('مانده انبار پیدا نشد.');
+      if (Number(current.version) >= Number(movement.afterVersion)) {
+        movement.status = 'applied';
+        await movement.save();
+      } else if (Number(current.version) === Number(movement.beforeVersion)) {
+        await this.applyPending(movement, current, balances, movements, lockToken);
+      } else {
+        throw new ConflictException('توالی گردش موجودی نیازمند بررسی و تطبیق است.');
+      }
+    }
+  }
+
+  private async applyPending(
+    movement: any,
+    current: any,
+    balances: any,
+    movements: any,
+    lockToken: string,
+    knownAverageCost?: number,
+  ) {
+    const delta = Number(movement.quantityDeltaBase);
+    const nextQuantity = this.roundQuantity(Number(current.quantityBase) + delta);
+    if (nextQuantity < -0.000001) throw new ConflictException('موجودی کافی نیست.');
+    let averageCostMinor = knownAverageCost ?? Number(current.averageCostMinor ?? 0);
+    if (delta > 0 && Number(movement.unitCostMinor) > 0 && knownAverageCost === undefined) {
+      averageCostMinor = Math.round(
+        ((Math.max(0, Number(current.quantityBase)) * averageCostMinor) + (delta * Number(movement.unitCostMinor))) /
+        Math.max(nextQuantity, 0.000001),
+      );
+    }
+    const result = await balances.updateOne(
+      { _id: current._id, version: movement.beforeVersion, lockToken },
+      { $set: { quantityBase: nextQuantity, averageCostMinor, version: movement.afterVersion } },
+    );
+    if (result.modifiedCount !== 1) {
+      const latest = await balances.findById(current._id).lean().exec();
+      if (latest && Number(latest.version) >= Number(movement.afterVersion)) {
+        movement.status = 'applied';
+        await movement.save();
+        return;
+      }
+      throw new ConflictException('تغییر موجودی هم‌زمان انجام شده است؛ دوباره تلاش کنید.');
+    }
+    movement.status = 'applied';
+    await movement.save();
+  }
+
+  private async getProduct(request: TenantRequest, id: string) {
+    const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
+    const product = await products.findOne({ _id: id, isActive: true, archivedAt: null }).lean().exec();
+    if (!product) throw new NotFoundException('محصول فعال پیدا نشد.');
+    return product;
+  }
+
+  private async getWarehouse(request: TenantRequest, id: string) {
+    const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
+    const warehouse = await warehouses.findOne({ _id: id, isActive: true, archivedAt: null }).lean().exec();
+    if (!warehouse) throw new NotFoundException('انبار فعال پیدا نشد.');
+    return warehouse;
+  }
+
+  toBaseQuantity(product: any, quantity: number, unitCode: string): number {
+    if (!Number.isFinite(quantity) || quantity <= 0) throw new BadRequestException('مقدار کالا باید بیشتر از صفر باشد.');
+    if (unitCode === product.baseUnitCode) return this.roundQuantity(quantity);
+    if (unitCode === product.secondaryUnitCode && product.secondaryToBaseNumerator && product.secondaryToBaseDenominator) {
+      return this.roundQuantity(quantity * Number(product.secondaryToBaseNumerator) / Number(product.secondaryToBaseDenominator));
+    }
+    throw new BadRequestException('واحد انتخاب‌شده برای این محصول تعریف نشده است.');
+  }
+
+  private roundQuantity(value: number) {
+    return Math.round(value * 1_000_000) / 1_000_000;
+  }
+
+  private isDuplicateKey(error: unknown) {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
+  }
+}

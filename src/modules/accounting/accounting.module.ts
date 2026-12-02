@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
+import { AccountingController } from './accounting.controller';
+import { AccountingService } from './accounting.service';
 
-/**
- * Business-local journals, receivables and payables.
- * Domain logic and tenant-scoped repositories will be added in this module.
- */
-@Module({})
+@Module({
+  controllers: [AccountingController],
+  providers: [AccountingService],
+  exports: [AccountingService],
+})
 export class AccountingModule {}

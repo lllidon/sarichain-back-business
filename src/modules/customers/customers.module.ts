@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
+import { CustomersController } from './customers.controller';
+import { CustomersService } from './customers.service';
 
-/**
- * Private customer directory and contacts.
- * Domain logic and tenant-scoped repositories will be added in this module.
- */
-@Module({})
+@Module({
+  controllers: [CustomersController],
+  providers: [CustomersService],
+  exports: [CustomersService],
+})
 export class CustomersModule {}

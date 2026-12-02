@@ -1,8 +1,12 @@
 import { Module } from '@nestjs/common';
+import { CoreIntegrationModule } from '../core-integration/core-integration.module';
+import { CatalogController } from './catalog.controller';
+import { CatalogService } from './catalog.service';
 
-/**
- * Local SKUs and mappings to shared Core catalog identifiers.
- * Domain logic and tenant-scoped repositories will be added in this module.
- */
-@Module({})
+@Module({
+  imports: [CoreIntegrationModule],
+  controllers: [CatalogController],
+  providers: [CatalogService],
+  exports: [CatalogService],
+})
 export class CatalogModule {}
