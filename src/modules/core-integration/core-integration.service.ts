@@ -107,7 +107,7 @@ export class CoreIntegrationService {
   }
 
   async syncBusinessMarketplaceOffer(input: {
-    businessId: string; businessProductId: string; coreProductId: string;
+    businessId: string; coreMemberId: string; businessProductId: string; coreProductId: string;
     priceMinor: number; currencyCode: string; stock: number; unit: string; isActive?: boolean;
   }) {
     const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
