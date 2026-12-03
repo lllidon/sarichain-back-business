@@ -44,6 +44,12 @@ export class InventoryController {
     return this.inventory.ensureMarketplaceSync(request);
   }
 
+  @Get('inventory/marketplace-sync/status')
+  @RequirePermissions('catalog.read')
+  marketplaceSyncStatus(@Req() request: TenantRequest, @Query('productId') productId?: string) {
+    return this.inventory.listMarketplaceSyncStatuses(request, productId);
+  }
+
   @Get('inventory/balances')
   @RequirePermissions('inventory.read')
   balances(@Req() request: TenantRequest, @Query('warehouseId') warehouseId?: string, @Query('productId') productId?: string) {
