@@ -44,7 +44,7 @@ export class TenantBootstrapService {
       units.createIndex({ code: 1 }, { unique: true }),
       warehouses.createIndex({ code: 1 }, { unique: true }),
       accounts.createIndex({ code: 1 }, { unique: true }),
-      settings.createIndex({ _id: 1 }, { unique: true }),
+      // MongoDB creates the unique _id index automatically; do not recreate it.
     ]);
 
     await Promise.all(defaultUnits.map(unit =>
