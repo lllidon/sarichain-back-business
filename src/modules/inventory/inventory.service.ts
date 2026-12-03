@@ -57,7 +57,23 @@ export class InventoryService {
     }
   }
 
-  async syncMarketplaceProduct(request: TenantRequest, productId: string) {
+  async listMarketplaceSyncStatuses(request: TenantRequest, productId?: string) {
+    if (productId && !isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
+    const db = request.tenantConnection.db;
+    if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
+    const collection = db.collection('marketplace_sync_states');
+    const filter = productId ? { _id: productId } : {};
+    const [items, total] = await Promise.all([
+      collection.find(filter).sort({ updatedAt: -1 }).limit(500).toArray(),
+      collection.countDocuments(filter),
+    ]);
+    return { items, total };
+  }
+
+  async syncMarketplaceProduct(request: TenantRequest, productId: string): Promise<
+    | { status: 'skipped' | 'disabled'; reason: string }
+    | { status: 'published'; stock: number; priceKarsha: number; offerId: string }
+  > {
     if (!isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
     const product = await products.findById(productId).lean().exec();
@@ -70,29 +86,35 @@ export class InventoryService {
       { code: product.baseUnitCode },
       { projection: { name: 1 } },
     );
-    const unit = String(unitRow?.name || product.baseUnitCode || '').trim();
-
-    if (product.isActive === false || product.archivedAt) {
+    const unit = String(unitRow?.name || product.baseUnitCode || '').trim() || 'واحد';
+    const businessId = request.tenant.businessId;
+    const coreMemberId = String(request.tenant.business?.coreMemberId || request.tenant.businessId);
+    const currencyCode = String(product.currencyCode || 'IRR').toUpperCase();
+    const disableOffer = async (reason: string) => {
       await this.core.syncBusinessMarketplaceOffer({
-        businessId: request.tenant.businessId,
+        businessId,
+        coreMemberId,
         businessProductId: String(product._id),
         coreProductId: String(product.coreProductId),
         priceMinor: 0,
-        currencyCode: String(product.currencyCode || 'IRR'),
+        currencyCode,
         stock: 0,
-        unit: unit || 'واحد',
+        unit,
         isActive: false,
       });
-      return { status: 'disabled', reason: 'عرضه محصول در بازارگاه غیرفعال شد.' };
+      return { status: 'disabled' as const, reason };
+    };
+
+    if (product.isActive === false || product.archivedAt) {
+      return disableOffer('عرضه محصول در بازارگاه غیرفعال شد.');
     }
 
     const retailPrice = (product.prices ?? []).find((price: any) => price.tierCode === 'retail');
     if (!retailPrice || !Number.isSafeInteger(Number(retailPrice.amountMinor)) || Number(retailPrice.amountMinor) <= 0) {
-      return { status: 'skipped', reason: 'برای انتشار در بازارگاه باید قیمت خرده‌فروشی مثبت تعریف شود.' };
+      return disableOffer('برای انتشار در بازارگاه باید قیمت خرده‌فروشی مثبت تعریف شود.');
     }
-    const currencyCode = String(product.currencyCode || 'IRR').toUpperCase();
     if (currencyCode !== 'IRR') {
-      return { status: 'skipped', reason: 'انتشار قیمت در بازارگاه فعلاً فقط برای ریال پشتیبانی می‌شود.' };
+      return disableOffer('انتشار قیمت در بازارگاه فعلاً فقط برای ریال پشتیبانی می‌شود.');
     }
 
     const balances = tenantModel<any>(request.tenantConnection, 'InventoryBalance', InventoryBalanceSchema, 'inventory_balances');
@@ -103,13 +125,14 @@ export class InventoryService {
     const stock = Math.max(0, Math.round(Number(totals[0]?.quantityBase ?? 0) * 1000) / 1000);
 
     const result = await this.core.syncBusinessMarketplaceOffer({
-      businessId: request.tenant.businessId,
+      businessId,
+      coreMemberId,
       businessProductId: String(product._id),
       coreProductId: String(product.coreProductId),
       priceMinor: Number(retailPrice.amountMinor),
       currencyCode,
       stock,
-      unit: unit || 'واحد',
+      unit,
       isActive: true,
     });
     return { status: 'published', stock, priceKarsha: result.priceKarsha, offerId: result.id };
