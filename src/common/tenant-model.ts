@@ -11,5 +11,5 @@ export function tenantModel<T = Record<string, unknown>>(
 
   // Avoid triggering excessive TypeScript type instantiation in Mongoose's
   // generic model() overloads. Keep the public helper type generic instead.
-  return connection.model(name, schema, collection) as Model<T>;
+  return connection.model(name, schema, collection) as unknown as Model<T>;
 }
