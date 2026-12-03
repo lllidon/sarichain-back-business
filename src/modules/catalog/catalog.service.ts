@@ -315,7 +315,10 @@ export class CatalogService {
     if (!isObjectIdOrHexString(id)) throw new BadRequestException('شناسه محصول دهات معتبر نیست.');
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
     const existing = await products.findOne({ coreProductId: id }).lean().exec();
-    if (existing) return existing;
+    if (existing) {
+      this.inventory.scheduleMarketplaceSync(request, String(existing._id));
+      return existing;
+    }
     const item = await this.core.getCoreCatalogItem('products', id) as any;
     const categoryCoreId = String(item.categoryId?._id ?? item.categoryId ?? '');
     if (!categoryCoreId) throw new BadRequestException('محصول مرکزی دسته‌بندی معتبر ندارد.');
@@ -343,6 +346,7 @@ export class CatalogService {
       prices: overrides.prices ?? [],
     };
     const result = await this.saveProduct(request, data, 'core', id, String(item.sku ?? ''));
+    this.inventory.scheduleMarketplaceSync(request, String(result._id));
     return { ...result.toObject(), importedFrom: 'دهات', currencyCode: settings?.currencyCode ?? 'IRR' };
   }
 
@@ -363,7 +367,7 @@ export class CatalogService {
     product.set(Object.fromEntries(Object.entries(updatePayload).filter(([, value]) => value !== undefined)));
     try {
       const updated = await product.save();
-      void this.inventory.syncMarketplaceProduct(request, String(product._id)).catch(() => undefined);
+      this.inventory.scheduleMarketplaceSync(request, String(product._id));
       return updated;
     } catch (error) {
       if (this.isDuplicateKey(error)) throw new ConflictException('SKU یا بارکد تکراری است.');
@@ -383,7 +387,7 @@ export class CatalogService {
       product.isActive = false;
       product.archivedAt = new Date();
       await product.save();
-      void this.inventory.syncMarketplaceProduct(request, String(product._id)).catch(() => undefined);
+      this.inventory.scheduleMarketplaceSync(request, String(product._id));
       return { success: true, archived: true };
     }
     product.isActive = false;
