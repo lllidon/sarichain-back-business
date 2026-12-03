@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Connection } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
+import type { TenantBusinessSettings } from '../../common/tenant-settings';
 
 const defaultUnits = [
   { code: 'piece', name: 'عدد', dimension: 'count' },
@@ -37,7 +38,7 @@ export class TenantBootstrapService {
     const units = db.collection('units');
     const warehouses = db.collection('warehouses');
     const accounts = db.collection('chart_of_accounts');
-    const settings = db.collection('business_settings');
+    const settings = db.collection<TenantBusinessSettings>('business_settings');
 
     await Promise.all([
       units.createIndex({ code: 1 }, { unique: true }),
