@@ -2,7 +2,7 @@ import { Schema } from 'mongoose';
 
 export const BusinessCategorySchema = new Schema({
   source: { type: String, enum: ['core', 'custom'], required: true },
-  coreId: { type: String, sparse: true },
+  coreId: { type: String },
   name: { type: String, required: true, trim: true, maxlength: 160 },
   slug: { type: String, required: true, trim: true, lowercase: true, maxlength: 160 },
   code: { type: String, trim: true, match: /^\d{2}$/ },
@@ -56,7 +56,7 @@ const ProductPriceSchema = new Schema({
 
 export const BusinessProductSchema = new Schema({
   source: { type: String, enum: ['core', 'custom'], required: true },
-  coreProductId: { type: String, sparse: true },
+  coreProductId: { type: String },
   coreSku: { type: String, trim: true },
   name: { type: String, required: true, trim: true, maxlength: 180 },
   sku: { type: String, required: true, trim: true, uppercase: true, maxlength: 64, match: /^[A-Z0-9][A-Z0-9._-]*$/ },
@@ -69,8 +69,18 @@ export const BusinessProductSchema = new Schema({
   brandId: { type: Schema.Types.ObjectId, ref: 'BusinessBrand', default: null },
   baseUnitCode: { type: String, required: true, trim: true, lowercase: true },
   secondaryUnitCode: { type: String, trim: true, lowercase: true, default: null },
-  secondaryToBaseNumerator: { type: Number, min: 1, validate: Number.isSafeInteger, default: null },
-  secondaryToBaseDenominator: { type: Number, min: 1, validate: Number.isSafeInteger, default: null },
+  secondaryToBaseNumerator: {
+    type: Number,
+    min: 1,
+    validate: (value: unknown) => value == null || Number.isSafeInteger(value),
+    default: null,
+  },
+  secondaryToBaseDenominator: {
+    type: Number,
+    min: 1,
+    validate: (value: unknown) => value == null || Number.isSafeInteger(value),
+    default: null,
+  },
   purchasePriceMinor: { type: Number, min: 0, validate: Number.isSafeInteger, default: 0 },
   prices: { type: [ProductPriceSchema], default: [] },
   attributes: {
