@@ -12,7 +12,8 @@ cp .env.example .env
 npm run start:dev
 ```
 
-- API: `http://localhost:3101/api`
+- Business API (panel -> Business Backend): `http://localhost:3101/api`
+- Core API (Business Backend -> Core): configure `CORE_API_URL=http://127.0.0.1:3001` (Core port 3001; do not use port 3101 here)
 - Swagger: `http://localhost:3101/docs`
 - Health: `http://localhost:3101/api/health`
 
@@ -41,9 +42,14 @@ Core مرجع هویت و تأیید کسب‌وکار، عضویت و کاتا�
 
 ## قرارداد اتصال به Core
 
-این سرویس از API داخلی Core استفاده می‌کند:
-- `POST /api/internal/business-tenants/resolve` برای تأیید توکن/کسب‌وکار و دریافت Tenant Descriptor
-- `GET /api/internal/business-catalog/:collection` برای خواندن کاتالوگ مرکزی
+پنل مرورگر درخواست‌های عملیاتی را به Business Backend روی پورت 3101 می‌فرستد؛ Business Backend احراز هویت دهات را به‌صورت server-to-server به Core روی پورت 3001 ارسال می‌کند. مقدار `VITE_API_URL` پنل باید به Business Backend اشاره کند و مقدار `CORE_API_URL` در این پروژه باید به Core اشاره کند.
+
+Core در حال حاضر global prefix با مقدار `api` ندارد؛ بنابراین مسیرهای داخلی Core بدون `/api` هستند:
+- `POST /marketplace/login` برای ورود حساب دهات
+- `POST /internal/business-tenants/resolve` برای تأیید توکن/کسب‌وکار و دریافت Tenant Descriptor
+- `GET /internal/business-catalog/:collection` برای خواندن کاتالوگ مرکزی
+
+`CORE_API_URL` باید origin ریشه Core باشد، مانند `http://127.0.0.1:3001` و نباید شامل `/api` یا پورت Business Backend باشد.
 
 هدر `x-internal-service-token` باید در هر دو سرویس یکسان و محرمانه تنظیم شود. کلاینت هرگز نام دیتابیس یا Cluster را تعیین نمی‌کند.
 
