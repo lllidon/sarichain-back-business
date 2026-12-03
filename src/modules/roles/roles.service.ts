@@ -25,14 +25,9 @@ export class BusinessRolesService {
     this.assertPermissions(request, input.permissions);
     const code = 'custom_' + randomBytes(5).toString('hex');
     const role = await this.roles(request).create({
-      code,
-      name: input.name.trim(),
-      description: input.description?.trim(),
-      permissions: [...new Set(input.permissions)].sort(),
-      isSystem: false,
-      isActive: true,
-      createdBy: request.actor.id,
-      updatedBy: request.actor.id,
+      code, name: input.name.trim(), description: input.description?.trim(),
+      permissions: [...new Set(input.permissions)].sort(), isSystem: false, isActive: true,
+      createdBy: request.actor.id, updatedBy: request.actor.id,
     });
     return this.view(role);
   }
@@ -44,8 +39,8 @@ export class BusinessRolesService {
     if (input.permissions) this.assertPermissions(request, input.permissions);
     if (input.isActive === false) {
       const users = tenantModel<any>(request.tenantConnection, 'BusinessUser', BusinessUserSchema, 'business_users');
-      if (await users.countDocuments({ role: role.code, isActive: true })) {
-        throw new ConflictException('این نقش به کاربران فعال اختصاص دارد؛ ابتدا نقش کاربران را تغییر دهید.');
+      if (await users.countDocuments({ role: role.code })) {
+        throw new ConflictException('این نقش به کاربران اختصاص دارد؛ ابتدا نقش کاربران را تغییر دهید.');
       }
     }
     if (input.name !== undefined) role.name = input.name.trim();
@@ -80,15 +75,9 @@ export class BusinessRolesService {
 
   private view(role: any) {
     return {
-      id: String(role._id),
-      code: role.code,
-      name: role.name,
-      description: role.description ?? '',
-      permissions: role.permissions ?? [],
-      isSystem: Boolean(role.isSystem),
-      isActive: role.isActive !== false,
-      createdAt: role.createdAt,
-      updatedAt: role.updatedAt,
+      id: String(role._id), code: role.code, name: role.name, description: role.description ?? '',
+      permissions: role.permissions ?? [], isSystem: Boolean(role.isSystem), isActive: role.isActive !== false,
+      createdAt: role.createdAt, updatedAt: role.updatedAt,
     };
   }
 }
