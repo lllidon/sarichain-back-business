@@ -287,6 +287,11 @@ export class CatalogService {
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
     tenantModel<any>(request.tenantConnection, 'BusinessCategory', BusinessCategorySchema, 'business_categories');
     tenantModel<any>(request.tenantConnection, 'BusinessBrand', BusinessBrandSchema, 'business_brands');
+    await this.ensureKilogramUnit(request);
+    await products.updateMany(
+      { baseUnitCode: { $in: ['', null] } },
+      { $set: { baseUnitCode: 'kg', updatedAt: new Date() } },
+    ).exec();
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
     const pattern = search?.trim() ? new RegExp(escapeRegex(search.trim()), 'iu') : undefined;
@@ -314,7 +319,11 @@ export class CatalogService {
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
     const existing = await products.findOne({ coreProductId: id }).lean().exec();
     if (existing) {
-
+      if (!String(existing.baseUnitCode ?? '').trim()) {
+        await this.ensureKilogramUnit(request);
+        await products.updateOne({ _id: existing._id }, { $set: { baseUnitCode: 'kg', updatedAt: new Date() } }).exec();
+        return { ...existing, baseUnitCode: 'kg' };
+      }
       return existing;
     }
     const item = await this.core.getCoreCatalogItem('products', id) as any;
