@@ -12,38 +12,37 @@ import { InventoryBalanceSchema, InventoryMovementSchema, WarehouseSchema } from
 export class InventoryService {
   private readonly logger = new Logger(InventoryService.name);
   private readonly marketplaceSyncQueues = new Map<string, Promise<void>>();
+  private readonly marketplaceBackfillRuns = new Map<string, Promise<void>>();
 
   constructor(private readonly core: CoreIntegrationService) {}
 
   async ensureMarketplaceSync(request: TenantRequest) {
     const db = request.tenantConnection.db;
     if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
-    const now = new Date();
-    try {
-      const claim = await db.collection<{ _id: string; nextAttemptAt?: Date; lastStartedAt?: Date }>('integration_sync_state').updateOne(
-        {
-          _id: 'marketplace-catalog-v2',
-          $or: [{ nextAttemptAt: { $exists: false } }, { nextAttemptAt: { $lte: now } }],
-        },
-        {
-          $set: {
-            nextAttemptAt: new Date(now.getTime() + 5 * 60 * 1000),
-            lastStartedAt: now,
-          },
-        },
-        { upsert: true },
-      );
-      if (!claim.matchedCount && !claim.upsertedCount) return { scheduled: false, throttled: true };
-    } catch (error: any) {
-      if (error?.code === 11000) return { scheduled: false, throttled: true };
-      throw error;
+    const businessId = String(request.tenant.businessId);
+    if (this.marketplaceBackfillRuns.has(businessId)) {
+      return { scheduled: false, alreadyRunning: true };
     }
 
-    void this.syncAllMarketplaceProducts(request).catch(error => {
-      this.logger.error(
-        'Marketplace backfill failed: ' + (error instanceof Error ? error.message : 'Unknown error'),
-      );
-    });
+    const now = new Date();
+    await db.collection('integration_sync_state').updateOne(
+      { _id: 'marketplace-catalog-v2' },
+      { $set: { lastStartedAt: now, updatedAt: now } },
+      { upsert: true },
+    );
+
+    const run = this.syncAllMarketplaceProducts(request)
+      .catch(error => {
+        this.logger.error(
+          'Marketplace backfill failed: ' + (error instanceof Error ? error.message : 'Unknown error'),
+        );
+      })
+      .finally(() => {
+        if (this.marketplaceBackfillRuns.get(businessId) === run) {
+          this.marketplaceBackfillRuns.delete(businessId);
+        }
+      });
+    this.marketplaceBackfillRuns.set(businessId, run);
     return { scheduled: true };
   }
 
@@ -59,12 +58,6 @@ export class InventoryService {
 
   async listMarketplaceSyncStatuses(request: TenantRequest, productId?: string) {
     if (productId && !isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
-    if (!productId) {
-      void this.ensureMarketplaceSync(request).catch(error => {
-        this.logger.warn('Marketplace backfill could not be scheduled: ' +
-          (error instanceof Error ? error.message : 'Unknown error'));
-      });
-    }
     const db = request.tenantConnection.db;
     if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
     const collection = db.collection<any>('marketplace_sync_states');
