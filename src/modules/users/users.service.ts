@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { isObjectIdOrHexString } from 'mongoose';
+import { isObjectIdOrHexString, Types } from 'mongoose';
 import { tenantModel } from '../../common/tenant-model';
 import { TenantRequest } from '../../common/tenant-request';
 import { BusinessRoleSchema, BusinessSessionSchema, BusinessUserSchema } from '../auth/business-auth.schemas';
@@ -13,7 +13,7 @@ export class BusinessUsersService {
     const roles = tenantModel<any>(request.tenantConnection, 'BusinessRole', BusinessRoleSchema, 'business_roles');
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
-    const escaped = search?.trim().replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+    const escaped = search?.trim().replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
     const pattern = escaped ? new RegExp(escaped, 'iu') : undefined;
     const filter = pattern ? { $or: [{ name: pattern }, { username: pattern }, { phone: pattern }] } : {};
     const [items, total, roleRows] = await Promise.all([
@@ -32,7 +32,7 @@ export class BusinessUsersService {
     const warehouseIds = input.warehouseIds ?? [];
     if (warehouseIds.length) {
       const valid = await request.tenantConnection.collection('warehouses').countDocuments({
-        _id: { $in: warehouseIds.map(id => new (require('mongoose').Types.ObjectId)(id)) }, isActive: true,
+        _id: { $in: warehouseIds.map(id => new Types.ObjectId(id)) }, isActive: true,
       });
       if (valid !== warehouseIds.length) throw new ConflictException('یک یا چند انبار انتخاب‌شده معتبر نیست.');
     }
@@ -57,7 +57,7 @@ export class BusinessUsersService {
     if (!user || user.role === 'owner' || user.coreMemberId) throw new NotFoundException('کاربر داخلی پیدا نشد.');
     if (input.warehouseIds) {
       const valid = await request.tenantConnection.collection('warehouses').countDocuments({
-        _id: { $in: input.warehouseIds.map(value => new (require('mongoose').Types.ObjectId)(value)) }, isActive: true,
+        _id: { $in: input.warehouseIds.map(value => new Types.ObjectId(value)) }, isActive: true,
       });
       if (valid !== input.warehouseIds.length) throw new ConflictException('یک یا چند انبار انتخاب‌شده معتبر نیست.');
     }
