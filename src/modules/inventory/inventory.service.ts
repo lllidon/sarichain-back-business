@@ -152,24 +152,81 @@ export class InventoryService {
     });
   }
 
+  private async recordMarketplaceSyncState(
+    request: TenantRequest,
+    productId: string,
+    state: Record<string, unknown>,
+    incrementAttempt = false,
+  ) {
+    const db = request.tenantConnection.db;
+    if (!db) return;
+    const now = new Date();
+    const update: any = {
+      $set: { productId, ...state, updatedAt: now },
+      $setOnInsert: { createdAt: now },
+    };
+    if (incrementAttempt) update.$inc = { attemptCount: 1 };
+    try {
+      await db.collection('marketplace_sync_states').updateOne(
+        { _id: productId },
+        update,
+        { upsert: true },
+      );
+    } catch (error) {
+      this.logger.warn(
+        'Could not persist marketplace sync state for product ' + productId + ': ' +
+        (error instanceof Error ? error.message : 'Unknown error'),
+      );
+    }
+  }
+
   private async syncMarketplaceAfterMovement(request: TenantRequest, productId: string) {
+    await this.recordMarketplaceSyncState(request, productId, {
+      status: 'pending',
+      reason: null,
+      lastAttemptAt: new Date(),
+    }, true);
+
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         const result = await this.syncMarketplaceProduct(request, productId);
+        await this.recordMarketplaceSyncState(request, productId, {
+          status: result.status,
+          reason: result.reason ?? null,
+          lastCompletedAt: new Date(),
+          ...(result.status === 'published' ? {
+            stock: result.stock,
+            priceKarsha: result.priceKarsha,
+            offerId: result.offerId,
+            lastSuccessAt: new Date(),
+          } : result.status === 'disabled' ? {
+            stock: 0,
+            priceKarsha: null,
+            lastSuccessAt: new Date(),
+          } : {}),
+        });
         if (result.status === 'skipped') {
           this.logger.warn('Marketplace sync skipped for business product ' + productId + ': ' + result.reason);
         }
         return;
       } catch (error: any) {
         const status = typeof error?.getStatus === 'function' ? Number(error.getStatus()) : undefined;
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
         const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
         if (!retryable || attempt === 3) {
-          this.logger.warn(
-            'Marketplace sync failed for business product ' + productId + ': ' +
-            (error instanceof Error ? error.message : 'Unknown error'),
-          );
+          await this.recordMarketplaceSyncState(request, productId, {
+            status: 'failed',
+            reason: errorMessage.slice(0, 500),
+            lastFailedAt: new Date(),
+          });
+          this.logger.warn('Marketplace sync failed for business product ' + productId + ': ' + errorMessage);
           return;
         }
+        await this.recordMarketplaceSyncState(request, productId, {
+          status: 'pending',
+          reason: errorMessage.slice(0, 500),
+          lastRetryAt: new Date(),
+        });
         await new Promise(resolve => setTimeout(resolve, 300 * (2 ** (attempt - 1))));
       }
     }
