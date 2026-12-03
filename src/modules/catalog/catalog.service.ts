@@ -6,7 +6,6 @@ import { tenantModel } from '../../common/tenant-model';
 import type { TenantBusinessSettings } from '../../common/tenant-settings';
 import { TenantRequest } from '../../common/tenant-request';
 import { CoreIntegrationService, CoreCatalogCollection } from '../core-integration/core-integration.service';
-import { InventoryService } from '../inventory/inventory.service';
 import { BusinessBrandSchema, BusinessCategorySchema, BusinessProductAttributeSchema, BusinessProductSchema } from './catalog.schemas';
 import { BrandDto, CategoryDto, ProductAttributeDefinitionDto, ProductDto } from './catalog.dto';
 
@@ -23,7 +22,6 @@ export class CatalogService {
   constructor(
     private readonly core: CoreIntegrationService,
     private readonly config: ConfigService,
-    private readonly inventory: InventoryService,
   ) {}
 
   async listCore(collection: string, page = 1, limit = 25, search?: string) {
@@ -316,7 +314,7 @@ export class CatalogService {
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
     const existing = await products.findOne({ coreProductId: id }).lean().exec();
     if (existing) {
-      this.inventory.scheduleMarketplaceSync(request, String(existing._id));
+
       return existing;
     }
     const item = await this.core.getCoreCatalogItem('products', id) as any;
@@ -346,7 +344,7 @@ export class CatalogService {
       prices: overrides.prices ?? [],
     };
     const result = await this.saveProduct(request, data, 'core', id, String(item.sku ?? ''));
-    this.inventory.scheduleMarketplaceSync(request, String(result._id));
+
     return { ...result.toObject(), importedFrom: 'دهات', currencyCode: settings?.currencyCode ?? 'IRR' };
   }
 
@@ -367,7 +365,7 @@ export class CatalogService {
     product.set(Object.fromEntries(Object.entries(updatePayload).filter(([, value]) => value !== undefined)));
     try {
       const updated = await product.save();
-      this.inventory.scheduleMarketplaceSync(request, String(product._id));
+
       return updated;
     } catch (error) {
       if (this.isDuplicateKey(error)) throw new ConflictException('SKU یا بارکد تکراری است.');
@@ -387,13 +385,13 @@ export class CatalogService {
       product.isActive = false;
       product.archivedAt = new Date();
       await product.save();
-      this.inventory.scheduleMarketplaceSync(request, String(product._id));
+
       return { success: true, archived: true };
     }
     product.isActive = false;
     product.archivedAt = new Date();
     await product.save();
-    this.inventory.scheduleMarketplaceSync(request, String(product._id));
+
     return { success: true, archived: true };
   }
 
