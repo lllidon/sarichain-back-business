@@ -22,7 +22,7 @@ export class InventoryService {
     try {
       const claim = await db.collection<{ _id: string; nextAttemptAt?: Date; lastStartedAt?: Date }>('integration_sync_state').updateOne(
         {
-          _id: 'marketplace-catalog',
+          _id: 'marketplace-catalog-v2',
           $or: [{ nextAttemptAt: { $exists: false } }, { nextAttemptAt: { $lte: now } }],
         },
         {
