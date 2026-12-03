@@ -119,7 +119,7 @@ export class CoreIntegrationService {
   }
 
   async listCities(provinceCode: string, page = 1, limit = 100) {
-    if (!/^\\d{1,10}$/.test(provinceCode ?? '')) {
+    if (!/^\d{1,10}$/.test(provinceCode ?? '')) {
       throw new BadRequestException('کد استان معتبر نیست.');
     }
     const url = this.coreLocationsUrl('/locations/cities');
@@ -130,7 +130,7 @@ export class CoreIntegrationService {
   }
 
   private coreLocationsUrl(path: string) {
-    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     if (!baseUrl) throw new ServiceUnavailableException('اتصال به فهرست موقعیت‌های دهات پیکربندی نشده است.');
     return new URL(baseUrl + path);
   }
