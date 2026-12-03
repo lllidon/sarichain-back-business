@@ -12,8 +12,8 @@ import { tenantModel } from '../../common/tenant-model';
 import { TenantRequest } from '../../common/tenant-request';
 import { CoreIntegrationService } from '../core-integration/core-integration.service';
 import { TenantConnectionManager } from '../tenancy/services/tenant-connection.manager';
-import { BusinessSessionSchema, BusinessUserSchema } from './business-auth.schemas';
-import { permissionsForRole, BusinessRole } from './access';
+import { BusinessRoleSchema, BusinessSessionSchema, BusinessUserSchema } from './business-auth.schemas';
+import { businessRoles, permissionsForRole } from './access';
 
 interface BusinessTokenClaims {
   sub?: unknown;
@@ -40,10 +40,7 @@ export class TenantAccessGuard implements CanActivate {
 
     let claims: BusinessTokenClaims;
     try {
-      claims = await this.jwt.verifyAsync<BusinessTokenClaims>(token, {
-        secret,
-        algorithms: ['HS256'],
-      });
+      claims = await this.jwt.verifyAsync<BusinessTokenClaims>(token, { secret, algorithms: ['HS256'] });
     } catch {
       throw new UnauthorizedException('توکن دسترسی معتبر نیست یا منقضی شده است.');
     }
@@ -59,8 +56,8 @@ export class TenantAccessGuard implements CanActivate {
 
     const tenant = await this.core.resolveTenant({ businessId: claims.businessId });
     const connection = await this.connections.getTenantConnection(tenant);
-    const users = tenantModel(connection, 'BusinessUser', BusinessUserSchema, 'business_users');
-    const sessions = tenantModel(connection, 'BusinessSession', BusinessSessionSchema, 'business_sessions');
+    const users = tenantModel<any>(connection, 'BusinessUser', BusinessUserSchema, 'business_users');
+    const sessions = tenantModel<any>(connection, 'BusinessSession', BusinessSessionSchema, 'business_sessions');
 
     const [user, session] = await Promise.all([
       users.findOne({ _id: claims.sub, isActive: true }).lean().exec(),
@@ -76,7 +73,13 @@ export class TenantAccessGuard implements CanActivate {
       throw new UnauthorizedException('نشست کاربری معتبر نیست یا لغو شده است.');
     }
 
-    const role = user.role as BusinessRole;
+    const roles = tenantModel<any>(connection, 'BusinessRole', BusinessRoleSchema, 'business_roles');
+    const role = String(user.role ?? '');
+    const roleDefinition = await roles.findOne({ code: role, isActive: true }).lean().exec();
+    const permissions = roleDefinition
+      ? (roleDefinition.permissions ?? [])
+      : businessRoles.includes(role as any) ? permissionsForRole(role) : [];
+
     request.tenant = tenant;
     request.tenantConnection = connection;
     request.actor = {
@@ -84,7 +87,8 @@ export class TenantAccessGuard implements CanActivate {
       name: String(user.name ?? ''),
       username: String(user.username ?? ''),
       role,
-      permissions: [...permissionsForRole(role)],
+      roleName: roleDefinition?.name ?? role,
+      permissions: [...permissions],
       sessionId: String(session._id),
     };
     return true;

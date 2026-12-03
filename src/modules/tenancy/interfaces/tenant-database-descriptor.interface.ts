@@ -5,6 +5,7 @@
 export interface TenantDatabaseDescriptor {
   tenantId: string;
   businessId: string;
+  businessCode?: string;
   clusterId: string;
   databaseName: string;
   schemaVersion?: number;

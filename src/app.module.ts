@@ -6,6 +6,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { BusinessProfileModule } from './modules/business-profile/business-profile.module';
 import { BusinessUsersModule } from './modules/users/users.module';
+import { BusinessRolesModule } from './modules/roles/roles.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CoreIntegrationModule } from './modules/core-integration/core-integration.module';
 import { CustomersModule } from './modules/customers/customers.module';
@@ -22,10 +23,7 @@ import { UnitsModule } from './modules/units/units.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({
-      isGlobal: true,
-      validate: validateEnvironment,
-    }),
+    ConfigModule.forRoot({ isGlobal: true, validate: validateEnvironment }),
     CoreIntegrationModule,
     TenancyModule,
     AuthModule,
@@ -38,8 +36,7 @@ import { UnitsModule } from './modules/units/units.module';
     SalesModule,
     AccountingModule,
     BusinessUsersModule,
-    // Reserved domain modules; controllers/services will be added with their
-    // workflows rather than exposing placeholder endpoints.
+    BusinessRolesModule,
     SuppliersModule,
     ProcurementModule,
     SettingsModule,
