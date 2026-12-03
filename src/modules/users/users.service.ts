@@ -99,6 +99,10 @@ export class BusinessUsersService {
     if ((role.permissions ?? []).includes('*') && request.actor.role !== 'owner') {
       throw new ForbiddenException('فقط مالک می‌تواند نقش دارای دسترسی کامل را واگذار کند.');
     }
+    const granted = request.actor.permissions ?? [];
+    if (!granted.includes('*') && (role.permissions ?? []).some((permission: string) => !granted.includes(permission))) {
+      throw new ForbiddenException('نمی‌توانید نقشی با مجوزهای بالاتر از اختیارات خودتان واگذار کنید.');
+    }
     return role;
   }
 
