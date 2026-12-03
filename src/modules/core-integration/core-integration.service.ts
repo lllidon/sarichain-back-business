@@ -38,7 +38,7 @@ export class CoreIntegrationService {
 
     let response: Response;
     try {
-      response = await fetch(baseUrl + '/api/internal/business-tenants/resolve', {
+      response = await fetch(baseUrl + '/internal/business-tenants/resolve', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -90,7 +90,7 @@ export class CoreIntegrationService {
 
     let response: Response;
     try {
-      response = await fetch(baseUrl + '/api/marketplace/login', {
+      response = await fetch(baseUrl + '/marketplace/login', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ phone: username.trim(), password }),
@@ -135,7 +135,7 @@ export class CoreIntegrationService {
       throw new ServiceUnavailableException('اتصال امن به کاتالوگ دهات پیکربندی نشده است.');
     }
 
-    const path = '/api/internal/business-catalog/' + collection + (id ? '/' + encodeURIComponent(id) : '');
+    const path = '/internal/business-catalog/' + collection + (id ? '/' + encodeURIComponent(id) : '');
     const url = new URL(baseUrl + path);
     if (query) {
       url.searchParams.set('page', String(query.page));
