@@ -101,6 +101,10 @@ export class TenantBootstrapService {
       } },
       { upsert: true },
     );
+    await settings.updateOne(
+      { _id: 'default', storeCode: { $exists: false } },
+      { $set: { storeCode: this.defaultStoreCode(businessName), updatedAt: new Date() } },
+    );
   }
 
   private defaultStoreCode(businessName: string): string {
