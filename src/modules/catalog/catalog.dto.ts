@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsInt, IsMongoId, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { Allow, ArrayMaxSize, IsArray, IsBoolean, IsDefined, IsIn, IsInt, IsMongoId, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
 
 export class CategoryDto {
   @ApiProperty()
@@ -81,17 +81,61 @@ export class ProductPriceDto {
   amountMinor!: number;
 }
 
+export class ProductAttributeValueDto {
+  @ApiProperty()
+  @IsString()
+  @Length(1, 80)
+  code!: string;
+
+  @ApiProperty()
+  @IsDefined()
+  @Allow()
+  value!: unknown;
+}
+
+export class ProductAttributeDefinitionDto {
+  @ApiProperty()
+  @IsString()
+  @Length(2, 100)
+  name!: string;
+
+  @ApiProperty({ enum: ['text', 'number', 'select', 'boolean'] })
+  @IsIn(['text', 'number', 'select', 'boolean'])
+  type!: 'text' | 'number' | 'select' | 'boolean';
+
+  @ApiPropertyOptional({ type: [String], maxItems: 50 })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  options?: string[];
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @Length(1, 30)
+  unit?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsBoolean()
+  isRequired?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10000)
+  sort?: number;
+}
+
+export class UpdateProductAttributeDefinitionDto extends PartialType(ProductAttributeDefinitionDto) {}
+
 export class ProductDto {
   @ApiProperty()
   @IsString()
   @Length(2, 180)
   name!: string;
-
-  @ApiProperty()
-  @IsString()
-  @Length(1, 64)
-  @Matches(/^[A-Za-z0-9][A-Za-z0-9._-]*$/)
-  sku!: string;
 
   @ApiProperty()
   @IsMongoId()
@@ -165,6 +209,14 @@ export class ProductDto {
   @ValidateNested({ each: true })
   @Type(() => ProductPriceDto)
   prices?: ProductPriceDto[];
+
+  @ApiPropertyOptional({ type: [ProductAttributeValueDto], maxItems: 50 })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => ProductAttributeValueDto)
+  attributes?: ProductAttributeValueDto[];
 }
 
 export class UpdateCategoryDto extends PartialType(CategoryDto) {}
