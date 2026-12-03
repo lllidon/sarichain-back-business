@@ -10,6 +10,11 @@ import { BrandDto, CategoryDto, ProductDto } from './catalog.dto';
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const tiers = ['retail', 'wholesale', 'contract'];
+const packageConvertibleDimensions = ['count', 'mass', 'volume', 'length', 'area'];
+const areUnitDimensionsCompatible = (baseDimension: string, secondaryDimension: string) =>
+  baseDimension === secondaryDimension ||
+  (baseDimension === 'package' && packageConvertibleDimensions.includes(secondaryDimension)) ||
+  (secondaryDimension === 'package' && packageConvertibleDimensions.includes(baseDimension));
 
 @Injectable()
 export class CatalogService {
@@ -322,8 +327,8 @@ export class CatalogService {
       if (input.secondaryUnitCode === input.baseUnitCode) throw new BadRequestException('واحد اصلی و واحد دوم باید متفاوت باشند.');
       const base = units.find(unit => unit.code === input.baseUnitCode);
       const secondary = units.find(unit => unit.code === input.secondaryUnitCode);
-      if (!base || !secondary || base.dimension !== secondary.dimension) {
-        throw new BadRequestException('واحدهای انتخاب‌شده از یک بُعد اندازه‌گیری نیستند.');
+      if (!base || !secondary || !areUnitDimensionsCompatible(base.dimension, secondary.dimension)) {
+        throw new BadRequestException('واحدهای انتخاب‌شده قابل تبدیل به یکدیگر نیستند. واحدهای هم‌بُعد یا واحد بسته‌بندی با نسبت مخصوص همان محصول قابل استفاده‌اند.');
       }
       if (!Number.isSafeInteger(input.secondaryToBaseNumerator) || input.secondaryToBaseNumerator < 1 ||
           !Number.isSafeInteger(input.secondaryToBaseDenominator) || input.secondaryToBaseDenominator < 1) {
