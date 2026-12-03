@@ -278,7 +278,7 @@ export class InventoryService {
 
     const existing = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
     if (existing?.status === 'applied') {
-      await this.syncMarketplaceAfterMovement(request, input.productId);
+      void this.syncMarketplaceAfterMovement(request, input.productId);
       return existing;
     }
     const balance = await balances.findOneAndUpdate(
@@ -310,12 +310,12 @@ export class InventoryService {
 
       const retry = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
       if (retry?.status === 'applied') {
-        await this.syncMarketplaceAfterMovement(request, input.productId);
+        void this.syncMarketplaceAfterMovement(request, input.productId);
         return retry;
       }
       if (retry?.status === 'pending') {
         await this.applyPending(retry, current, balances, movements, lockToken);
-        await this.syncMarketplaceAfterMovement(request, input.productId);
+        void this.syncMarketplaceAfterMovement(request, input.productId);
         return movements.findById(retry._id).lean().exec();
       }
 
@@ -347,13 +347,13 @@ export class InventoryService {
         reason: input.reason,
       });
       await this.applyPending(movement, current, balances, movements, lockToken, averageCostMinor);
-      await this.syncMarketplaceAfterMovement(request, input.productId);
+      void this.syncMarketplaceAfterMovement(request, input.productId);
       return movements.findById(movement._id).lean().exec();
     } catch (error) {
       if (this.isDuplicateKey(error)) {
         const duplicate = await movements.findOne({ idempotencyKey: input.idempotencyKey }).lean().exec();
         if (duplicate?.status === 'applied') {
-          await this.syncMarketplaceAfterMovement(request, input.productId);
+          void this.syncMarketplaceAfterMovement(request, input.productId);
           return duplicate;
         }
       }
