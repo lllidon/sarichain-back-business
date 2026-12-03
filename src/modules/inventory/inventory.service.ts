@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { isObjectIdOrHexString } from 'mongoose';
+import { isObjectIdOrHexString, Types } from 'mongoose';
 import { tenantModel } from '../../common/tenant-model';
 import { TenantRequest } from '../../common/tenant-request';
 import { BusinessProductSchema } from '../catalog/catalog.schemas';
@@ -97,7 +97,7 @@ export class InventoryService {
 
     const balances = tenantModel<any>(request.tenantConnection, 'InventoryBalance', InventoryBalanceSchema, 'inventory_balances');
     const totals = await balances.aggregate([
-      { $match: { productId: String(product._id) } },
+      { $match: { productId: new Types.ObjectId(String(product._id)) } },
       { $group: { _id: null, quantityBase: { $sum: '$quantityBase' } } },
     ]).exec();
     const stock = Math.max(0, Math.round(Number(totals[0]?.quantityBase ?? 0) * 1000) / 1000);
