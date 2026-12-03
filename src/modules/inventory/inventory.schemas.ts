@@ -1,15 +1,32 @@
 import { Schema } from 'mongoose';
 
+const WarehouseLocationSchema = new Schema({
+  type: { type: String, enum: ['Point'], required: true, default: 'Point' },
+  coordinates: {
+    type: [Number],
+    required: true,
+    validate: {
+      validator: (value: number[]) =>
+        Array.isArray(value) && value.length === 2 &&
+        Number.isFinite(value[0]) && value[0] >= -180 && value[0] <= 180 &&
+        Number.isFinite(value[1]) && value[1] >= -90 && value[1] <= 90,
+      message: 'مختصات جغرافیایی انبار معتبر نیست.',
+    },
+  },
+}, { _id: false, strict: 'throw' });
+
 export const WarehouseSchema = new Schema({
   code: { type: String, required: true, trim: true, uppercase: true, maxlength: 24, match: /^[A-Z0-9][A-Z0-9_-]*$/ },
   name: { type: String, required: true, trim: true, maxlength: 120 },
   address: { type: String, trim: true, maxlength: 1000 },
+  location: { type: WarehouseLocationSchema, default: undefined },
   description: { type: String, trim: true, maxlength: 1000 },
   isDefault: { type: Boolean, default: false },
   isActive: { type: Boolean, default: true },
   archivedAt: { type: Date, default: null },
 }, { collection: 'warehouses', timestamps: true, strict: 'throw', optimisticConcurrency: true });
 WarehouseSchema.index({ code: 1 }, { unique: true });
+WarehouseSchema.index({ location: '2dsphere' });
 
 export const InventoryBalanceSchema = new Schema({
   productId: { type: Schema.Types.ObjectId, required: true },
