@@ -1,128 +1,73 @@
 # Sarichain Business Backend — Architecture
 
-## 1. Purpose and service boundaries
+## 1. Service boundaries
 
-This repository is the private operational API for businesses using Sarichain. It is a separate deployable NestJS application, not a second implementation of the marketplace Core.
+Sarichain Core remains the source of truth for identity, approved business membership, tenant routing and the public marketplace catalog. Business Backend owns tenant-local operational records: customers, local categories/products/brands, prices, units, warehouses, stock movements, carts, invoices, payments and business users.
 
-### Sarichain Core owns
-- User identity, login and access-token issuance.
-- Business registration and the canonical business directory.
-- Membership of users in businesses and platform-level permissions.
-- Tenant Registry and the trusted mapping from business/tenant IDs to storage.
-- Shared product taxonomy, public marketplace offers and marketplace orders.
-- Platform-wide reference data and subscription entitlements.
+Business Backend never connects directly to the Core MongoDB database. It calls authenticated internal Core APIs.
 
-### Business Backend owns
-- Private business workspace and operational preferences.
-- Branches, warehouses and business-local locations.
-- Private customers and suppliers.
-- Local SKUs, packaging, units and mapping to Core catalog identifiers.
-- Stock balances, stock movements and reservations.
-- Procurement, sales and fulfillment workflows internal to the business.
-- Business-local financial documents, receivables and payables.
-- Operational audit trail and business reports.
+## 2. Core integration contract
 
-Do not copy Core users or membership records into tenant databases as a second source of truth. Store stable Core IDs as references where needed.
+The current Core repository exposes:
+- `POST /api/internal/business-tenants/resolve`: validates a Core marketplace access token when supplied, checks the approved seller/business state, and returns a trusted tenant descriptor.
+- `GET /api/internal/business-catalog/:collection` and `GET /api/internal/business-catalog/:collection/:id`: read active Core products, categories and brands.
 
-## 2. Integration with the current Core authentication
+Both endpoints require `x-internal-service-token`. Configure the same strong secret as `CORE_SERVICE_TOKEN` in Business Backend and `BUSINESS_INTERNAL_TOKEN` in Core. Do not expose this token to a browser or mobile client.
 
-The current Core implementation issues HS256 access tokens with a sub claim and resolves the user and role against its own database in the Core guard.
+The Core token is exchanged at `POST /api/auth/core-session`. The Business API then issues its own short-lived access JWT and rotating opaque refresh token. Internal staff sign in through `POST /api/auth/login`. Refresh-token secrets are stored only as hashes; sessions can be revoked, and password changes increment tokenVersion and revoke sessions.
 
-Therefore this service must not assume that a decoded token alone proves current user status or business membership. The first integration milestone must define a trusted Core-to-Business authorization contract that:
-- validates the presented Core access token;
-- confirms the user is still active;
-- confirms membership and permissions for the requested business;
-- returns a trusted actor/business access context and tenant routing descriptor.
+## 3. Tenant isolation
 
-The Business API must not connect directly to the Core MongoDB database. The internal API contract and service credential belong in the core-integration module. Until that contract is implemented, protected business endpoints must not be exposed.
+The Core Tenant Registry returns tenantId, businessId, clusterId and databaseName. The client cannot choose any of these values. The Business API validates the descriptor and resolves a Mongoose connection through TenantConnectionManager. Tenant data is accessed only through the connection attached to the authenticated request.
 
-## 3. Tenant isolation and database routing
+Initial hosting uses a separate database per business on one configured MongoDB cluster. Credentials are abstracted behind TenantClusterCredentialsProvider so a secret-manager-backed multi-cluster implementation can replace it later.
 
-The initial deployment design is one Business API deployment with a separate MongoDB database per business tenant, hosted on one configured MongoDB cluster. This is a deployment choice behind an abstraction, not a domain-module dependency.
+## 4. Roles and permissions
 
-Browser / Business UI
-    |
-    | Core access token + selected business context
-    v
-Sarichain Business API
-    |
-    v
-Core Integration (trusted authorization + Tenant Registry)
-    |
-    v
-Tenant Context (actor, business, permissions, tenant descriptor)
-    |
-    v
-Tenant Connection Manager
-    |
-    +----------+----------+
-    |          |          |
-    v          v          v
- business_A business_B business_C
-  database   database   database
+Built-in roles:
+- owner
+- management
+- sales
+- inventory
+- finance
+- procurement
+- cashier
 
-Security requirements:
-1. A client-supplied business ID is only a selection hint, never proof of access.
-2. The browser must never choose a MongoDB URI, cluster ID or database name.
-3. Tenant descriptors are accepted only from the trusted Core integration layer.
-4. Every request to a tenant-scoped service must run with a validated Tenant Context.
-5. Every repository/model must be obtained from the current tenant connection; do not use a global default Mongoose connection for tenant data.
-6. Credentials are resolved server-side and must never be returned to clients or written to logs.
+Controllers use explicit permission metadata and BusinessPermissionsGuard. The role-to-permission matrix is centralized in `src/modules/auth/access.ts`. Internal user creation cannot grant the owner role; the owner identity is provisioned only after Core validates the business owner.
 
-The initial TenantClusterCredentialsProvider supports one configured cluster. It can later be replaced with a secret-manager-backed multi-cluster provider without changing domain modules.
+## 5. Domain model
 
-## 4. Request lifecycle (target contract)
+- Customers: person/company records, contact details, unique customer code/contact constraints and soft archive.
+- Catalog: imported Core references or tenant-local categories, brands and products. Local category trees allow a root plus two child levels.
+- Products: SKU/barcode, images, category/brand, base and secondary unit conversion, purchase cost and up to three price tiers.
+- Units: standard units provisioned per tenant and custom units; conversion is represented as an integer numerator/denominator to avoid floating conversion factors.
+- Inventory: warehouse balances plus an append-only movement ledger. Receipts, adjustments and transfers are idempotent. A recoverable pending/applied protocol and balance lock are used because initial deployments may use standalone MongoDB.
+- Sales: open carts with item-level price/tax snapshots; conversion creates a draft invoice with customer/item snapshots. Issuance posts stock movements and balanced accounting journals. Payments are applied with idempotency keys and journaled.
+- Accounting: double-entry journal entries, chart of accounts, trial balance and customer receivable balances. System accounts are seeded on tenant bootstrap.
 
-1. The user signs in through Sarichain Core and receives a Core access token.
-2. The Business API receives the token and selected business context.
-3. Core Integration asks Core to validate the token and authorize the user for that business.
-4. Core returns the actor, permissions and trusted tenant database descriptor.
-5. A Tenant Context is established for the request.
-6. Domain services request their Mongoose connection from TenantConnectionManager.
-7. All reads and writes are scoped to that tenant context.
+Money values are stored as safe integer minor units with an explicit currency code. Quantity conversion is kept separate from monetary rounding.
 
-Authentication/authorization guards, Core client and tenant-resolution middleware are intentionally not stubbed with insecure local shortcuts. They are the next implementation milestone after the Core API contract is agreed.
+## 6. MongoDB consistency model
 
-## 5. MongoDB compatibility and consistency
+The initial deployment must not require replica-set transactions. Single-document atomic updates, optimistic concurrency, unique idempotency indexes, pending/applied state transitions and reconciliation are used for workflows that span documents.
 
-The initial implementation must remain usable with MongoDB standalone; it must not require replica-set transactions merely to start or to use basic business features.
+This does not provide the same guarantees as a multi-document ACID transaction. If a workflow requires stronger atomicity in a later phase, its deployment requirement must be explicit and must not silently make basic service startup depend on a replica set.
 
-Multi-document transactions are not available on standalone MongoDB. Accordingly:
-- Keep individual state changes atomic at the document level where possible.
-- Use explicit state machines and idempotency keys for multi-step workflows.
-- Use Outbox/Inbox for reliable integration events.
-- Use compensating actions for cross-service workflows.
-- Do not claim atomic consistency across Core and Business databases.
+## 7. Module activation
 
-If a future workflow genuinely requires multi-document ACID guarantees, that feature must declare the replica-set/sharded-cluster requirement explicitly rather than silently making the whole service dependent on it.
+Active HTTP modules are registered in `src/app.module.ts`: auth, customers, catalog, units, inventory/warehouses, sales, accounting and business users. Health remains independent of tenant MongoDB.
 
-## 6. Module boundaries
+Branches, suppliers, procurement, reports, audit, integrations, settings and the standalone business-profile module are reserved boundaries; they are not yet complete operational workflows and must not be presented as finished features.
 
-- business-profile: tenant-local operational profile and preferences; canonical registration remains in Core.
-- branches: branch records and branch-level configuration.
-- customers: private customer directory and contact details.
-- suppliers: supplier directory, terms and contacts.
-- catalog: local SKU and mapping to shared Core catalog identifiers.
-- warehouses: warehouse and storage-location definitions.
-- inventory: stock ledger, balances, adjustments and reservations.
-- procurement: purchase orders, goods receipt and supplier documents.
-- sales: quotes, sales orders, dispatch and delivery records.
-- accounting: journals, receivables, payables and financial periods.
-- settings: business-local operational policies.
-- audit: security-relevant and business-operation audit trail.
-- integrations: Outbox, Inbox and external adapters.
-- reports: read models and business reporting.
+## 8. Reference implementation
 
-Domain modules must not open MongoDB connections directly. They use the tenancy abstraction and repositories scoped to the current tenant.
+The private `lllidon/sample` repository was reviewed for its legacy customer, product, category, brand, warehouse, unit, cart, invoice and stock workflows. Those domain cases informed the current design, but its Express route handlers and loosely typed Mongoose models were not copied. The current service uses NestJS modules, DTO validation, tenant-scoped models, explicit permissions and domain services.
 
-## 7. Implementation phases
+## 9. Remaining production-readiness work
 
-1. Agree and implement Core token validation, business membership authorization and Tenant Registry contracts.
-2. Add authentication/authorization guards and request-scoped Tenant Context.
-3. Add tenant-aware schema/repository factory and tenant provisioning/migration lifecycle.
-4. Implement business profile, branches, customers, suppliers and catalog mapping.
-5. Implement warehouses and inventory ledger.
-6. Implement procurement, sales and fulfillment workflows.
-7. Implement accounting with immutable ledger principles.
-8. Implement Outbox/Inbox and marketplace integration.
-9. Add backup/restore, tenant migration, metrics, rate limits and audit controls.
+Before production use:
+1. Add automated unit and MongoDB integration tests for tenant isolation, refresh rotation, cart conversion races, invoice issue/retry, payment retries, stock movement recovery and balanced journals.
+2. Add a reconciliation/reporting path for pending inventory movements and invoices whose stock/journal posting was interrupted.
+3. Add financial periods, configurable chart-of-accounts hierarchy, manual journal workflow, reversals, tax settings and full financial statements.
+4. Add supplier/procurement workflows and branch-level scoping.
+5. Add audit event persistence, backup/restore drills, rate-limit policy, monitoring and operational runbooks.
