@@ -14,40 +14,6 @@ export class InventoryService {
 
   constructor(private readonly core: CoreIntegrationService) {}
 
-  async syncMarketplace(request: TenantRequest) {
-    const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
-    const rows = await products.find({
-      coreProductId: { $exists: true, $type: 'string' },
-    }).sort({ name: 1, _id: 1 }).lean().exec();
-
-    const items: Array<Record<string, unknown>> = [];
-    for (const product of rows) {
-      try {
-        items.push({
-          name: product.name,
-          productId: String(product._id),
-          ...(await this.syncMarketplaceProduct(request, String(product._id))),
-        });
-      } catch (error) {
-        items.push({
-          name: product.name,
-          productId: String(product._id),
-          status: 'failed',
-          message: error instanceof Error ? error.message : 'همگام‌سازی ناموفق بود.',
-        });
-      }
-    }
-
-    return {
-      total: items.length,
-      published: items.filter(item => item.status === 'published').length,
-      disabled: items.filter(item => item.status === 'disabled').length,
-      skipped: items.filter(item => item.status === 'skipped').length,
-      failed: items.filter(item => item.status === 'failed').length,
-      items,
-    };
-  }
-
   async syncMarketplaceProduct(request: TenantRequest, productId: string) {
     if (!isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
@@ -106,17 +72,30 @@ export class InventoryService {
     return { status: 'published', stock, priceKarsha: result.priceKarsha, offerId: result.id };
   }
 
+  scheduleMarketplaceSync(request: TenantRequest, productId: string) {
+    void this.syncMarketplaceAfterMovement(request, productId);
+  }
+
   private async syncMarketplaceAfterMovement(request: TenantRequest, productId: string) {
-    try {
-      const result = await this.syncMarketplaceProduct(request, productId);
-      if (result.status === 'skipped') {
-        this.logger.warn('Marketplace sync skipped for business product ' + productId + ': ' + result.reason);
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const result = await this.syncMarketplaceProduct(request, productId);
+        if (result.status === 'skipped') {
+          this.logger.warn('Marketplace sync skipped for business product ' + productId + ': ' + result.reason);
+        }
+        return;
+      } catch (error: any) {
+        const status = typeof error?.getStatus === 'function' ? Number(error.getStatus()) : undefined;
+        const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
+        if (!retryable || attempt === 3) {
+          this.logger.warn(
+            'Marketplace sync failed for business product ' + productId + ': ' +
+            (error instanceof Error ? error.message : 'Unknown error'),
+          );
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 300 * (2 ** (attempt - 1))));
       }
-    } catch (error) {
-      this.logger.warn(
-        'Marketplace sync failed for business product ' + productId + ': ' +
-        (error instanceof Error ? error.message : 'Unknown error'),
-      );
     }
   }
 
@@ -278,7 +257,7 @@ export class InventoryService {
 
     const existing = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
     if (existing?.status === 'applied') {
-      void this.syncMarketplaceAfterMovement(request, input.productId);
+      this.scheduleMarketplaceSync(request, input.productId);
       return existing;
     }
     const balance = await balances.findOneAndUpdate(
@@ -310,12 +289,12 @@ export class InventoryService {
 
       const retry = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
       if (retry?.status === 'applied') {
-        void this.syncMarketplaceAfterMovement(request, input.productId);
+        this.scheduleMarketplaceSync(request, input.productId);
         return retry;
       }
       if (retry?.status === 'pending') {
         await this.applyPending(retry, current, balances, movements, lockToken);
-        void this.syncMarketplaceAfterMovement(request, input.productId);
+        this.scheduleMarketplaceSync(request, input.productId);
         return movements.findById(retry._id).lean().exec();
       }
 
@@ -347,13 +326,13 @@ export class InventoryService {
         reason: input.reason,
       });
       await this.applyPending(movement, current, balances, movements, lockToken, averageCostMinor);
-      void this.syncMarketplaceAfterMovement(request, input.productId);
+      this.scheduleMarketplaceSync(request, input.productId);
       return movements.findById(movement._id).lean().exec();
     } catch (error) {
       if (this.isDuplicateKey(error)) {
         const duplicate = await movements.findOne({ idempotencyKey: input.idempotencyKey }).lean().exec();
         if (duplicate?.status === 'applied') {
-          void this.syncMarketplaceAfterMovement(request, input.productId);
+          this.scheduleMarketplaceSync(request, input.productId);
           return duplicate;
         }
       }
