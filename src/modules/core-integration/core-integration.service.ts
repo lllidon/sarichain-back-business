@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException, UnauthorizedException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 export type CoreCatalogCollection = 'products' | 'categories' | 'brands';
@@ -122,6 +122,55 @@ export class CoreIntegrationService {
 
   async getCoreCatalogItem(collection: CoreCatalogCollection, id: string) {
     return this.requestCatalog(collection, id);
+  }
+
+  async syncBusinessMarketplaceOffer(input: {
+    businessId: string;
+    businessProductId: string;
+    coreProductId: string;
+    priceMinor: number;
+    currencyCode: string;
+    stock: number;
+    unit: string;
+    isActive?: boolean;
+  }) {
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
+    if (!baseUrl || !serviceToken) {
+      throw new ServiceUnavailableException('اتصال امن به بازارگاه دهات پیکربندی نشده است.');
+    }
+
+    let response: Response;
+    try {
+      response = await fetch(baseUrl + '/internal/business-catalog/business-offers/sync', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-internal-service-token': serviceToken,
+        },
+        body: JSON.stringify(input),
+        signal: AbortSignal.timeout(7000),
+      });
+    } catch {
+      throw new ServiceUnavailableException('همگام‌سازی موجودی با هسته دهات انجام نشد.');
+    }
+
+    let payload: any = {};
+    try {
+      payload = await response.json();
+    } catch {
+      payload = {};
+    }
+    const message = typeof payload.message === 'string'
+      ? payload.message
+      : 'همگام‌سازی محصول با بازارگاه دهات ناموفق بود.';
+
+    if (response.status === 400) throw new BadRequestException(message);
+    if (response.status === 403) throw new ForbiddenException(message);
+    if (response.status === 404) throw new NotFoundException(message);
+    if (response.status === 409) throw new ConflictException(message);
+    if (!response.ok) throw new ServiceUnavailableException(message);
+    return payload;
   }
 
   private async requestCatalog(
