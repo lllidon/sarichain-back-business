@@ -59,6 +59,12 @@ export class InventoryService {
 
   async listMarketplaceSyncStatuses(request: TenantRequest, productId?: string) {
     if (productId && !isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
+    if (!productId) {
+      void this.ensureMarketplaceSync(request).catch(error => {
+        this.logger.warn('Marketplace backfill could not be scheduled: ' +
+          (error instanceof Error ? error.message : 'Unknown error'));
+      });
+    }
     const db = request.tenantConnection.db;
     if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
     const collection = db.collection<any>('marketplace_sync_states');
