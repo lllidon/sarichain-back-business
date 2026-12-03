@@ -69,6 +69,7 @@ export class TenantBootstrapService {
       { _id: 'default' },
       { $setOnInsert: {
         businessName,
+        storeCode: this.defaultStoreCode(businessName),
         currencyCode: this.config.get<string>('BUSINESS_DEFAULT_CURRENCY', 'IRR'),
         currencyScale: 1,
         taxRateBps: 0,
@@ -81,5 +82,10 @@ export class TenantBootstrapService {
       } },
       { upsert: true },
     );
+  }
+
+  private defaultStoreCode(businessName: string): string {
+    const latin = String(businessName ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    return latin.slice(0, 3) || 'DEK';
   }
 }
