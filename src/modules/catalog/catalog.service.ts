@@ -393,7 +393,7 @@ export class CatalogService {
     product.isActive = false;
     product.archivedAt = new Date();
     await product.save();
-    void this.inventory.syncMarketplaceProduct(request, String(product._id)).catch(() => undefined);
+    this.inventory.scheduleMarketplaceSync(request, String(product._id));
     return { success: true, archived: true };
   }
 
