@@ -1,8 +1,12 @@
 import { Module } from '@nestjs/common';
+import { TenancyModule } from '../tenancy/tenancy.module';
+import { BusinessProfileController } from './business-profile.controller';
+import { BusinessProfileService } from './business-profile.service';
 
-/**
- * Tenant-local operational profile and preferences.
- * Domain logic and tenant-scoped repositories will be added in this module.
- */
-@Module({})
+@Module({
+  imports: [TenancyModule],
+  controllers: [BusinessProfileController],
+  providers: [BusinessProfileService],
+  exports: [BusinessProfileService],
+})
 export class BusinessProfileModule {}
