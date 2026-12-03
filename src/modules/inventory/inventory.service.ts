@@ -1,14 +1,125 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { isObjectIdOrHexString } from 'mongoose';
 import { tenantModel } from '../../common/tenant-model';
 import { TenantRequest } from '../../common/tenant-request';
 import { BusinessProductSchema } from '../catalog/catalog.schemas';
+import { CoreIntegrationService } from '../core-integration/core-integration.service';
 import { InventoryAdjustmentDto, InventoryReceiptDto, InventoryTransferDto, WarehouseDto } from './inventory.dto';
 import { InventoryBalanceSchema, InventoryMovementSchema, WarehouseSchema } from './inventory.schemas';
 
 @Injectable()
 export class InventoryService {
+  private readonly logger = new Logger(InventoryService.name);
+
+  constructor(private readonly core: CoreIntegrationService) {}
+
+  async syncMarketplace(request: TenantRequest) {
+    const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
+    const rows = await products.find({
+      coreProductId: { $exists: true, $type: 'string' },
+    }).sort({ name: 1, _id: 1 }).lean().exec();
+
+    const items: Array<Record<string, unknown>> = [];
+    for (const product of rows) {
+      try {
+        items.push({
+          name: product.name,
+          productId: String(product._id),
+          ...(await this.syncMarketplaceProduct(request, String(product._id))),
+        });
+      } catch (error) {
+        items.push({
+          name: product.name,
+          productId: String(product._id),
+          status: 'failed',
+          message: error instanceof Error ? error.message : 'همگام‌سازی ناموفق بود.',
+        });
+      }
+    }
+
+    return {
+      total: items.length,
+      published: items.filter(item => item.status === 'published').length,
+      disabled: items.filter(item => item.status === 'disabled').length,
+      skipped: items.filter(item => item.status === 'skipped').length,
+      failed: items.filter(item => item.status === 'failed').length,
+      items,
+    };
+  }
+
+  async syncMarketplaceProduct(request: TenantRequest, productId: string) {
+    if (!isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
+    const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
+    const product = await products.findById(productId).lean().exec();
+    if (!product) throw new NotFoundException('محصول پیدا نشد.');
+    if (!product.coreProductId) {
+      return { status: 'skipped', reason: 'این محصول از کاتالوگ دهات وارد نشده و شناسه محصول مرکزی ندارد.' };
+    }
+
+    const unitRow = await request.tenantConnection.collection<{ name?: string }>('units').findOne(
+      { code: product.baseUnitCode },
+      { projection: { name: 1 } },
+    );
+    const unit = String(unitRow?.name || product.baseUnitCode || '').trim();
+
+    if (product.isActive === false || product.archivedAt) {
+      await this.core.syncBusinessMarketplaceOffer({
+        businessId: request.tenant.businessId,
+        businessProductId: String(product._id),
+        coreProductId: String(product.coreProductId),
+        priceMinor: 0,
+        currencyCode: String(product.currencyCode || 'IRR'),
+        stock: 0,
+        unit: unit || 'واحد',
+        isActive: false,
+      });
+      return { status: 'disabled', reason: 'عرضه محصول در بازارگاه غیرفعال شد.' };
+    }
+
+    const retailPrice = (product.prices ?? []).find((price: any) => price.tierCode === 'retail');
+    if (!retailPrice || !Number.isSafeInteger(Number(retailPrice.amountMinor)) || Number(retailPrice.amountMinor) <= 0) {
+      return { status: 'skipped', reason: 'برای انتشار در بازارگاه باید قیمت خرده‌فروشی مثبت تعریف شود.' };
+    }
+    const currencyCode = String(product.currencyCode || 'IRR').toUpperCase();
+    if (currencyCode !== 'IRR') {
+      return { status: 'skipped', reason: 'انتشار قیمت در بازارگاه فعلاً فقط برای ریال پشتیبانی می‌شود.' };
+    }
+
+    const balances = tenantModel<any>(request.tenantConnection, 'InventoryBalance', InventoryBalanceSchema, 'inventory_balances');
+    const totals = await balances.aggregate([
+      { $match: { productId: String(product._id) } },
+      { $group: { _id: null, quantityBase: { $sum: '$quantityBase' } } },
+    ]).exec();
+    const stock = Math.max(0, Math.round(Number(totals[0]?.quantityBase ?? 0) * 1000) / 1000);
+
+    const result = await this.core.syncBusinessMarketplaceOffer({
+      businessId: request.tenant.businessId,
+      businessProductId: String(product._id),
+      coreProductId: String(product.coreProductId),
+      priceMinor: Number(retailPrice.amountMinor),
+      currencyCode,
+      stock,
+      unit: unit || 'واحد',
+      isActive: true,
+    });
+    return { status: 'published', stock, priceKarsha: result.priceKarsha, offerId: result.id };
+  }
+
+  private async syncMarketplaceAfterMovement(request: TenantRequest, productId: string) {
+    try {
+      const result = await this.syncMarketplaceProduct(request, productId);
+      if (result.status === 'skipped') {
+        this.logger.warn('Marketplace sync skipped for business product ' + productId + ': ' + result.reason);
+      }
+    } catch (error) {
+      this.logger.warn(
+        'Marketplace sync failed for business product ' + productId + ': ' +
+        (error instanceof Error ? error.message : 'Unknown error'),
+      );
+    }
+  }
+
   async listWarehouses(request: TenantRequest) {
     const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
     return warehouses.find({ archivedAt: null }).sort({ isDefault: -1, name: 1 }).lean().exec();
@@ -166,7 +277,10 @@ export class InventoryService {
     await movements.init();
 
     const existing = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
-    if (existing?.status === 'applied') return existing;
+    if (existing?.status === 'applied') {
+      await this.syncMarketplaceAfterMovement(request, input.productId);
+      return existing;
+    }
     const balance = await balances.findOneAndUpdate(
       { productId: input.productId, warehouseId: input.warehouseId },
       { $setOnInsert: { productId: input.productId, warehouseId: input.warehouseId, quantityBase: 0, averageCostMinor: 0, version: 0 } },
@@ -195,9 +309,13 @@ export class InventoryService {
       if (!current) throw new ConflictException('مانده انبار پیدا نشد.');
 
       const retry = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
-      if (retry?.status === 'applied') return retry;
+      if (retry?.status === 'applied') {
+        await this.syncMarketplaceAfterMovement(request, input.productId);
+        return retry;
+      }
       if (retry?.status === 'pending') {
         await this.applyPending(retry, current, balances, movements, lockToken);
+        await this.syncMarketplaceAfterMovement(request, input.productId);
         return movements.findById(retry._id).lean().exec();
       }
 
@@ -229,11 +347,15 @@ export class InventoryService {
         reason: input.reason,
       });
       await this.applyPending(movement, current, balances, movements, lockToken, averageCostMinor);
+      await this.syncMarketplaceAfterMovement(request, input.productId);
       return movements.findById(movement._id).lean().exec();
     } catch (error) {
       if (this.isDuplicateKey(error)) {
         const duplicate = await movements.findOne({ idempotencyKey: input.idempotencyKey }).lean().exec();
-        if (duplicate?.status === 'applied') return duplicate;
+        if (duplicate?.status === 'applied') {
+          await this.syncMarketplaceAfterMovement(request, input.productId);
+          return duplicate;
+        }
       }
       throw error;
     } finally {
