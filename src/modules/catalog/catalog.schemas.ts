@@ -37,7 +37,7 @@ BusinessProductAttributeSchema.index({ isActive: 1, sort: 1, name: 1 });
 
 export const BusinessBrandSchema = new Schema({
   source: { type: String, enum: ['core', 'custom'], required: true },
-  coreId: { type: String, sparse: true },
+  coreId: { type: String },
   name: { type: String, required: true, trim: true, maxlength: 160 },
   slug: { type: String, required: true, trim: true, lowercase: true, maxlength: 160 },
   imageUrl: { type: String, trim: true, maxlength: 2048 },
