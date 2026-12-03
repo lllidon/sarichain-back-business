@@ -4,6 +4,7 @@ export interface TenantBusinessSettings extends Record<string, unknown> {
   currencyCode?: string;
   currencyScale?: number;
   taxRateBps?: number;
+  storeCode?: string;
   priceTiers?: Array<{
     code: string;
     name: string;
