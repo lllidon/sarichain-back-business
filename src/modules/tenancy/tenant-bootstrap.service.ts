@@ -102,7 +102,7 @@ export class TenantBootstrapService {
       { upsert: true },
     );
     await settings.updateOne(
-      { _id: 'default', $or: [{ storeCode: { $exists: false } }, { storeCode: null }, { storeCode: '' }] },
+      { _id: 'default', $or: [{ storeCode: { $exists: false } }, { storeCode: '' }] },
       { $set: { storeCode: this.defaultStoreCode(businessName), updatedAt: new Date() } },
     );
   }
