@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsIn, IsOptional, IsString, Length, Matches } from 'class-validator';
 
-const dimensions = ['count', 'mass', 'volume', 'length', 'area', 'time', 'other'] as const;
+const dimensions = ['count', 'mass', 'volume', 'length', 'area', 'time', 'package', 'other'] as const;
 
 export class UnitDto {
   @ApiProperty({ example: 'crate' })
