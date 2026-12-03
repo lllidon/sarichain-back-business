@@ -9,6 +9,13 @@ export class CreateCartDto {
   @ApiProperty()
   @IsMongoId()
   warehouseId!: string;
+
+  @ApiPropertyOptional({ minimum: 0, maximum: 2000, default: 0, description: 'Tax percentage in basis points; 100 bps = 1%.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(2000)
+  taxRateBps?: number;
 }
 
 export class CartItemDto {
