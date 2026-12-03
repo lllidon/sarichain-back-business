@@ -5,6 +5,7 @@ export const BusinessCategorySchema = new Schema({
   coreId: { type: String, sparse: true },
   name: { type: String, required: true, trim: true, maxlength: 160 },
   slug: { type: String, required: true, trim: true, lowercase: true, maxlength: 160 },
+  code: { type: String, trim: true, match: /^\d{2}$/ },
   parentId: { type: Schema.Types.ObjectId, ref: 'BusinessCategory', default: null },
   level: { type: Number, required: true, min: 1, max: 3 },
   imageUrl: { type: String, trim: true, maxlength: 2048 },
@@ -15,7 +16,24 @@ export const BusinessCategorySchema = new Schema({
 }, { collection: 'business_categories', timestamps: true, strict: 'throw', optimisticConcurrency: true });
 BusinessCategorySchema.index({ source: 1, slug: 1 }, { unique: true });
 BusinessCategorySchema.index({ coreId: 1 }, { unique: true, sparse: true });
+BusinessCategorySchema.index({ code: 1 }, { unique: true, sparse: true });
 BusinessCategorySchema.index({ parentId: 1, isActive: 1, name: 1 });
+
+
+export const BusinessProductAttributeSchema = new Schema({
+  code: { type: String, required: true, trim: true, lowercase: true, match: /^[a-z0-9][a-z0-9_-]*$/ },
+  name: { type: String, required: true, trim: true, maxlength: 100 },
+  type: { type: String, enum: ['text', 'number', 'select', 'boolean'], required: true },
+  options: { type: [String], default: [] },
+  unit: { type: String, trim: true, maxlength: 30 },
+  isRequired: { type: Boolean, default: false },
+  isSystem: { type: Boolean, default: false },
+  sort: { type: Number, default: 100 },
+  isActive: { type: Boolean, default: true },
+  archivedAt: { type: Date, default: null },
+}, { collection: 'product_attribute_definitions', timestamps: true, strict: 'throw', optimisticConcurrency: true });
+BusinessProductAttributeSchema.index({ code: 1 }, { unique: true });
+BusinessProductAttributeSchema.index({ isActive: 1, sort: 1, name: 1 });
 
 export const BusinessBrandSchema = new Schema({
   source: { type: String, enum: ['core', 'custom'], required: true },
@@ -55,6 +73,16 @@ export const BusinessProductSchema = new Schema({
   secondaryToBaseDenominator: { type: Number, min: 1, validate: Number.isSafeInteger, default: null },
   purchasePriceMinor: { type: Number, min: 0, validate: Number.isSafeInteger, default: 0 },
   prices: { type: [ProductPriceSchema], default: [] },
+  attributes: {
+    type: [{
+      code: { type: String, required: true, trim: true },
+      name: { type: String, required: true, trim: true },
+      type: { type: String, enum: ['text', 'number', 'select', 'boolean'], required: true },
+      value: { type: Schema.Types.Mixed, required: true },
+      unit: { type: String, trim: true },
+    }],
+    default: [],
+  },
   currencyCode: { type: String, required: true, uppercase: true, match: /^[A-Z]{3}$/ },
   isActive: { type: Boolean, default: true },
   archivedAt: { type: Date, default: null },
