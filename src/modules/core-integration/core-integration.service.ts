@@ -134,7 +134,7 @@ export class CoreIntegrationService {
     unit: string;
     isActive?: boolean;
   }) {
-    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
     if (!baseUrl || !serviceToken) {
       throw new ServiceUnavailableException('اتصال امن به بازارگاه دهات پیکربندی نشده است.');
