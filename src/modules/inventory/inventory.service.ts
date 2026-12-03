@@ -11,6 +11,7 @@ import { InventoryBalanceSchema, InventoryMovementSchema, WarehouseSchema } from
 @Injectable()
 export class InventoryService {
   private readonly logger = new Logger(InventoryService.name);
+  private readonly marketplaceSyncQueues = new Map<string, Promise<void>>();
 
   constructor(private readonly core: CoreIntegrationService) {}
 
@@ -52,7 +53,7 @@ export class InventoryService {
       coreProductId: { $exists: true, $type: 'string' },
     }).select('_id').sort({ name: 1, _id: 1 }).lean().exec();
     for (const product of rows) {
-      await this.syncMarketplaceAfterMovement(request, String(product._id));
+      await this.enqueueMarketplaceSync(request, String(product._id));
     }
   }
 
@@ -115,7 +116,17 @@ export class InventoryService {
   }
 
   scheduleMarketplaceSync(request: TenantRequest, productId: string) {
-    void this.syncMarketplaceAfterMovement(request, productId);
+    void this.enqueueMarketplaceSync(request, productId);
+  }
+
+  private enqueueMarketplaceSync(request: TenantRequest, productId: string) {
+    const key = String(request.tenant.businessId) + ':' + productId;
+    const previous = this.marketplaceSyncQueues.get(key) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(() => this.syncMarketplaceAfterMovement(request, productId));
+    this.marketplaceSyncQueues.set(key, next);
+    return next.finally(() => {
+      if (this.marketplaceSyncQueues.get(key) === next) this.marketplaceSyncQueues.delete(key);
+    });
   }
 
   private async syncMarketplaceAfterMovement(request: TenantRequest, productId: string) {
