@@ -4,7 +4,10 @@ export const businessRoles = ['owner', 'management', 'sales', 'inventory', 'fina
 export type BusinessRole = typeof businessRoles[number];
 export const businessPermissionKey = 'businessPermissions';
 
-export const businessPermissionGroups = [
+export interface BusinessPermissionDefinition { key: string; label: string; }
+export interface BusinessPermissionGroup { key: string; label: string; permissions: BusinessPermissionDefinition[]; }
+
+export const businessPermissionGroups: BusinessPermissionGroup[] = [
   { key: 'dashboard', label: 'داشبورد', permissions: [{ key: 'dashboard.read', label: 'مشاهده داشبورد' }] },
   { key: 'customers', label: 'مشتریان', permissions: [
     { key: 'customers.read', label: 'مشاهده مشتریان' }, { key: 'customers.write', label: 'ایجاد و ویرایش مشتریان' },
@@ -35,9 +38,10 @@ export const businessPermissionGroups = [
     { key: 'users.manage', label: 'مدیریت کارکنان' }, { key: 'roles.manage', label: 'مدیریت نقش‌ها و دسترسی‌ها' },
     { key: 'settings.manage', label: 'مدیریت تنظیمات' },
   ] },
-] as const;
+];
 
-export const businessPermissionCatalog = businessPermissionGroups.flatMap(group => group.permissions);
+export const businessPermissionCatalog: BusinessPermissionDefinition[] =
+  businessPermissionGroups.flatMap(group => group.permissions);
 export const businessPermissionKeys = new Set<string>(businessPermissionCatalog.map(permission => permission.key));
 
 export const systemRoleDefinitions: Array<{ code: BusinessRole; name: string; description: string; permissions: readonly string[] }> = [
