@@ -23,6 +23,20 @@ export class WarehouseDto {
   @IsString()
   @Length(1, 1000)
   description?: string;
+
+  @ApiPropertyOptional({ minimum: -90, maximum: 90, description: 'Latitude in decimal degrees.' })
+  @IsOptional()
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude?: number | null;
+
+  @ApiPropertyOptional({ minimum: -180, maximum: 180, description: 'Longitude in decimal degrees.' })
+  @IsOptional()
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude?: number | null;
 }
 
 export class InventoryReceiptDto {
