@@ -20,7 +20,7 @@ export class InventoryService {
     if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
     const now = new Date();
     try {
-      const claim = await db.collection('integration_sync_state').updateOne(
+      const claim = await db.collection<{ _id: string; nextAttemptAt?: Date; lastStartedAt?: Date }>('integration_sync_state').updateOne(
         {
           _id: 'marketplace-catalog',
           $or: [{ nextAttemptAt: { $exists: false } }, { nextAttemptAt: { $lte: now } }],
