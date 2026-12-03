@@ -332,7 +332,7 @@ export class CatalogService {
       name: overrides.name ?? item.name,
       categoryId: String(category._id),
       brandId: overrides.brandId ?? brandId,
-      baseUnitCode: overrides.baseUnitCode ?? item.saleUnit ?? 'piece',
+      baseUnitCode: overrides.baseUnitCode ?? 'kg',
       secondaryUnitCode: overrides.secondaryUnitCode,
       secondaryToBaseNumerator: overrides.secondaryToBaseNumerator,
       secondaryToBaseDenominator: overrides.secondaryToBaseDenominator,
@@ -356,12 +356,20 @@ export class CatalogService {
     if (input.categoryId && String(input.categoryId) !== String(product.categoryId)) {
       throw new BadRequestException('دسته‌بندی محصول پس از ایجاد قابل تغییر نیست تا شناسه اختصاصی آن معتبر بماند.');
     }
-    const merged = { ...product.toObject(), ...input };
+    const normalizedInput: Partial<ProductDto> = {
+      ...input,
+      baseUnitCode: this.normalizeBaseUnitCode(input.baseUnitCode ?? product.baseUnitCode),
+    };
+    if (normalizedInput.baseUnitCode === 'kg') await this.ensureKilogramUnit(request);
+    const merged = { ...product.toObject(), ...normalizedInput };
     await this.validateProductReferences(request, merged);
-    const normalizedAttributes = input.attributes === undefined
+    const normalizedAttributes = normalizedInput.attributes === undefined
       ? undefined
-      : await this.normalizeProductAttributes(request, input.attributes);
-    const updatePayload = { ...input, ...(normalizedAttributes !== undefined ? { attributes: normalizedAttributes } : {}) };
+      : await this.normalizeProductAttributes(request, normalizedInput.attributes);
+    const updatePayload = {
+      ...normalizedInput,
+      ...(normalizedAttributes !== undefined ? { attributes: normalizedAttributes } : {}),
+    };
     product.set(Object.fromEntries(Object.entries(updatePayload).filter(([, value]) => value !== undefined)));
     try {
       const updated = await product.save();
@@ -398,24 +406,29 @@ export class CatalogService {
   private async saveProduct(request: TenantRequest, input: ProductDto, source: 'core' | 'custom', coreProductId?: string, coreSku?: string) {
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
     const settings = await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' });
-    await this.validateProductReferences(request, input);
-    if (input.prices && (input.prices.length > 3 || new Set(input.prices.map(price => price.tierCode)).size !== input.prices.length)) {
+    const normalizedInput: ProductDto = {
+      ...input,
+      baseUnitCode: this.normalizeBaseUnitCode(input.baseUnitCode),
+    };
+    if (normalizedInput.baseUnitCode === 'kg') await this.ensureKilogramUnit(request);
+    await this.validateProductReferences(request, normalizedInput);
+    if (normalizedInput.prices && (normalizedInput.prices.length > 3 || new Set(normalizedInput.prices.map(price => price.tierCode)).size !== normalizedInput.prices.length)) {
       throw new BadRequestException('حداکثر سه سطح قیمت غیرتکراری مجاز است.');
     }
     const categories = tenantModel<any>(request.tenantConnection, 'BusinessCategory', BusinessCategorySchema, 'business_categories');
-    const selectedCategory = await categories.findOne({ _id: input.categoryId, isActive: true, archivedAt: null }).lean().exec();
+    const selectedCategory = await categories.findOne({ _id: normalizedInput.categoryId, isActive: true, archivedAt: null }).lean().exec();
     if (!selectedCategory) throw new BadRequestException('دسته‌بندی محصول معتبر نیست.');
     const codedCategory = await this.ensureCategoryCode(request, selectedCategory);
     const sku = await this.generateProductSku(request, codedCategory);
-    const attributes = await this.normalizeProductAttributes(request, input.attributes ?? []);
+    const attributes = await this.normalizeProductAttributes(request, normalizedInput.attributes ?? []);
     const payload: Record<string, unknown> = {
-      ...input,
+      ...normalizedInput,
       sku,
       attributes: attributes ?? [],
       source,
       currencyCode: settings?.currencyCode ?? this.config.get<string>('BUSINESS_DEFAULT_CURRENCY', 'IRR'),
-      prices: input.prices ?? [],
-      purchasePriceMinor: input.purchasePriceMinor ?? 0,
+      prices: normalizedInput.prices ?? [],
+      purchasePriceMinor: normalizedInput.purchasePriceMinor ?? 0,
     };
     if (coreProductId) {
       payload.coreProductId = coreProductId;
@@ -427,6 +440,21 @@ export class CatalogService {
       if (this.isDuplicateKey(error)) throw new ConflictException('SKU، بارکد یا محصول مرکزی قبلاً ثبت شده است.');
       throw error;
     }
+  }
+
+  private normalizeBaseUnitCode(value?: unknown): string {
+    return String(value ?? '').trim().toLowerCase() || 'kg';
+  }
+
+  private async ensureKilogramUnit(request: TenantRequest) {
+    await request.tenantConnection.collection('units').updateOne(
+      { code: 'kg' },
+      {
+        $set: { name: 'کیلوگرم', dimension: 'mass', isSystem: true, isActive: true },
+        $setOnInsert: { code: 'kg', createdAt: new Date() },
+      },
+      { upsert: true },
+    );
   }
 
   private async validateProductReferences(request: TenantRequest, input: any) {
