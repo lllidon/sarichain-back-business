@@ -114,6 +114,45 @@ export class CoreIntegrationService {
     return { items: payload.items, nextCursor: payload.nextCursor ?? null };
   }
 
+  async listProvinces() {
+    return this.fetchCoreLocations('/locations/provinces');
+  }
+
+  async listCities(provinceCode: string, page = 1, limit = 100) {
+    if (!/^\\d{1,10}$/.test(provinceCode ?? '')) {
+      throw new BadRequestException('کد استان معتبر نیست.');
+    }
+    const url = this.coreLocationsUrl('/locations/cities');
+    url.searchParams.set('provinceCode', provinceCode);
+    url.searchParams.set('page', String(Math.max(1, Math.trunc(page) || 1)));
+    url.searchParams.set('limit', String(Math.min(100, Math.max(1, Math.trunc(limit) || 100))));
+    return this.fetchCoreLocations(url);
+  }
+
+  private coreLocationsUrl(path: string) {
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    if (!baseUrl) throw new ServiceUnavailableException('اتصال به فهرست موقعیت‌های دهات پیکربندی نشده است.');
+    return new URL(baseUrl + path);
+  }
+
+  private async fetchCoreLocations(pathOrUrl: string | URL) {
+    const url = pathOrUrl instanceof URL ? pathOrUrl : this.coreLocationsUrl(pathOrUrl);
+    let response: Response;
+    try {
+      response = await fetch(url, { signal: AbortSignal.timeout(7000) });
+    } catch {
+      throw new ServiceUnavailableException('دریافت اطلاعات استان و شهر از دهات ناموفق بود.');
+    }
+    if (!response.ok) {
+      throw new ServiceUnavailableException('فهرست موقعیت‌های جغرافیایی دهات در دسترس نیست.');
+    }
+    try {
+      return await response.json();
+    } catch {
+      throw new ServiceUnavailableException('پاسخ موقعیت‌های جغرافیایی دهات معتبر نیست.');
+    }
+  }
+
   async authenticateMarketplaceAccount(username: string, password: string): Promise<string> {
     const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     if (!baseUrl) throw new ServiceUnavailableException('اتصال به حساب دهات پیکربندی نشده است.');
