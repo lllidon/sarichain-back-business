@@ -399,11 +399,11 @@ export class CatalogService {
     if (!selectedCategory) throw new BadRequestException('دسته‌بندی محصول معتبر نیست.');
     const codedCategory = await this.ensureCategoryCode(request, selectedCategory);
     const sku = await this.generateProductSku(request, codedCategory);
-    const attributes = await this.normalizeProductAttributes(request, input.attributes);
+    const attributes = await this.normalizeProductAttributes(request, input.attributes ?? []);
     const payload: Record<string, unknown> = {
       ...input,
       sku,
-      ...(attributes !== undefined ? { attributes } : { attributes: [] }),
+      attributes: attributes ?? [],
       source,
       currencyCode: settings?.currencyCode ?? this.config.get<string>('BUSINESS_DEFAULT_CURRENCY', 'IRR'),
       prices: input.prices ?? [],
