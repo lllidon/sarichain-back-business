@@ -15,7 +15,6 @@ export class BusinessRolesController {
   constructor(private readonly roles: BusinessRolesService) {}
 
   @Get()
-  @RequirePermissions('users.manage')
   list(@Req() request: TenantRequest) {
     return this.roles.list(request);
   }
