@@ -78,6 +78,42 @@ export class CoreIntegrationService {
     return descriptor;
   }
 
+  async listActiveBusinessTenants(afterId?: string, limit = 100): Promise<{
+    items: TenantDatabaseDescriptor[];
+    nextCursor: string | null;
+  }> {
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
+    if (!baseUrl || !serviceToken) {
+      throw new ServiceUnavailableException('اتصال امن به فهرست کسب‌وکارهای دهات پیکربندی نشده است.');
+    }
+    const url = new URL(baseUrl + '/internal/business-tenants/active');
+    url.searchParams.set('limit', String(Math.min(500, Math.max(1, Math.trunc(limit) || 100))));
+    if (afterId) url.searchParams.set('afterId', afterId);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        headers: { 'x-internal-service-token': serviceToken },
+        signal: AbortSignal.timeout(7000),
+      });
+    } catch {
+      throw new ServiceUnavailableException('دریافت فهرست کسب‌وکارهای فعال از دهات ناموفق بود.');
+    }
+    if (!response.ok) {
+      throw new ServiceUnavailableException('فهرست کسب‌وکارهای فعال دهات در دسترس نیست.');
+    }
+    let payload: { items?: TenantDatabaseDescriptor[]; nextCursor?: string | null };
+    try {
+      payload = await response.json() as { items?: TenantDatabaseDescriptor[]; nextCursor?: string | null };
+    } catch {
+      throw new ServiceUnavailableException('پاسخ فهرست کسب‌وکارهای دهات معتبر نیست.');
+    }
+    if (!Array.isArray(payload.items)) {
+      throw new ServiceUnavailableException('ساختار فهرست کسب‌وکارهای دهات معتبر نیست.');
+    }
+    return { items: payload.items, nextCursor: payload.nextCursor ?? null };
+  }
+
   async authenticateMarketplaceAccount(username: string, password: string): Promise<string> {
     const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     if (!baseUrl) throw new ServiceUnavailableException('اتصال به حساب دهات پیکربندی نشده است.');
