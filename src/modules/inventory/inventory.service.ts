@@ -16,34 +16,104 @@ export class InventoryService {
 
   constructor(private readonly core: CoreIntegrationService) {}
 
-  async ensureMarketplaceSync(request: TenantRequest) {
+  async ensureMarketplaceSync(
+    request: TenantRequest,
+    source: 'manual' | 'scheduled' = 'manual',
+    waitForCompletion = false,
+  ) {
     const db = request.tenantConnection.db;
     if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
     const businessId = String(request.tenant.businessId);
-    if (this.marketplaceBackfillRuns.has(businessId)) {
+    const running = this.marketplaceBackfillRuns.get(businessId);
+    if (running) {
+      if (waitForCompletion) await running;
       return { scheduled: false, alreadyRunning: true };
     }
 
     const now = new Date();
-    await db.collection<{ _id: string; lastStartedAt?: Date; updatedAt?: Date }>('integration_sync_state').updateOne(
-      { _id: 'marketplace-catalog-v2' },
-      { $set: { lastStartedAt: now, updatedAt: now } },
-      { upsert: true },
-    );
+    const hourMs = 60 * 60 * 1000;
+    const nextScheduledAt = new Date((Math.floor(now.getTime() / hourMs) + 1) * hourMs);
+    const syncState = db.collection<{
+      _id: string;
+      leaseUntil?: Date;
+      nextAttemptAt?: Date;
+      lastStartedAt?: Date;
+      lastCompletedAt?: Date;
+    }>('integration_sync_state');
+    const leaseAvailable = {
+      $or: [
+        { leaseUntil: { $exists: false } },
+        { leaseUntil: null },
+        { leaseUntil: { $lte: now } },
+      ],
+    };
+    const dueFilter = source === 'scheduled'
+      ? {
+          $and: [
+            leaseAvailable,
+            {
+              $or: [
+                { nextAttemptAt: { $exists: false } },
+                { nextAttemptAt: null },
+                { nextAttemptAt: { $lte: now } },
+              ],
+            },
+          ],
+        }
+      : leaseAvailable;
 
+    try {
+      const claim = await syncState.updateOne(
+        { _id: 'marketplace-catalog-v2', ...dueFilter },
+        {
+          $set: {
+            leaseUntil: new Date(now.getTime() + 20 * 60 * 1000),
+            nextAttemptAt: nextScheduledAt,
+            lastStartedAt: now,
+            lastTrigger: source,
+            updatedAt: now,
+          },
+          $setOnInsert: { createdAt: now },
+        },
+        { upsert: true },
+      );
+      if (!claim.matchedCount && !claim.upsertedCount) {
+        return { scheduled: false, throttled: true };
+      }
+    } catch (error: any) {
+      if (error?.code === 11000) return { scheduled: false, throttled: true };
+      throw error;
+    }
+
+    const leaseUntil = new Date(now.getTime() + 20 * 60 * 1000);
     const run = this.syncAllMarketplaceProducts(request)
       .catch(error => {
         this.logger.error(
           'Marketplace backfill failed: ' + (error instanceof Error ? error.message : 'Unknown error'),
         );
       })
-      .finally(() => {
+      .finally(async () => {
+        try {
+          await syncState.updateOne(
+            { _id: 'marketplace-catalog-v2', leaseUntil },
+            {
+              $set: { lastCompletedAt: new Date(), updatedAt: new Date() },
+              $unset: { leaseUntil: 1 },
+            },
+          );
+        } catch (error) {
+          this.logger.warn(
+            'Marketplace sync lease could not be released: ' +
+            (error instanceof Error ? error.message : 'Unknown error'),
+          );
+        }
         if (this.marketplaceBackfillRuns.get(businessId) === run) {
           this.marketplaceBackfillRuns.delete(businessId);
         }
       });
     this.marketplaceBackfillRuns.set(businessId, run);
-    return { scheduled: true };
+    if (waitForCompletion) await run;
+    return { scheduled: true, completed: waitForCompletion, nextScheduledAt };
   }
 
   private async syncAllMarketplaceProducts(request: TenantRequest) {
@@ -137,9 +207,6 @@ export class InventoryService {
     return { status: 'published', stock, priceKarsha: result.priceKarsha, offerId: result.id };
   }
 
-  scheduleMarketplaceSync(request: TenantRequest, productId: string) {
-    void this.enqueueMarketplaceSync(request, productId);
-  }
 
   private enqueueMarketplaceSync(request: TenantRequest, productId: string) {
     const key = String(request.tenant.businessId) + ':' + productId;
@@ -389,7 +456,7 @@ export class InventoryService {
 
     const existing = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
     if (existing?.status === 'applied') {
-      this.scheduleMarketplaceSync(request, input.productId);
+
       return existing;
     }
     const balance = await balances.findOneAndUpdate(
@@ -421,12 +488,12 @@ export class InventoryService {
 
       const retry = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
       if (retry?.status === 'applied') {
-        this.scheduleMarketplaceSync(request, input.productId);
+
         return retry;
       }
       if (retry?.status === 'pending') {
         await this.applyPending(retry, current, balances, movements, lockToken);
-        this.scheduleMarketplaceSync(request, input.productId);
+
         return movements.findById(retry._id).lean().exec();
       }
 
@@ -458,13 +525,13 @@ export class InventoryService {
         reason: input.reason,
       });
       await this.applyPending(movement, current, balances, movements, lockToken, averageCostMinor);
-      this.scheduleMarketplaceSync(request, input.productId);
+
       return movements.findById(movement._id).lean().exec();
     } catch (error) {
       if (this.isDuplicateKey(error)) {
         const duplicate = await movements.findOne({ idempotencyKey: input.idempotencyKey }).lean().exec();
         if (duplicate?.status === 'applied') {
-          this.scheduleMarketplaceSync(request, input.productId);
+
           return duplicate;
         }
       }
