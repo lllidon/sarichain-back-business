@@ -119,7 +119,7 @@ export class CoreIntegrationService {
   }
 
   async getCoreCity(code: string) {
-    if (!/^\\d{1,10}$/.test(code ?? '')) {
+    if (!/^\d{1,10}$/.test(code ?? '')) {
       throw new BadRequestException('کد شهر معتبر نیست.');
     }
     return this.fetchCoreLocations('/locations/cities/' + encodeURIComponent(code));
