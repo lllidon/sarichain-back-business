@@ -15,6 +15,16 @@ const defaultUnits = [
   { code: 'meter', name: 'متر', dimension: 'length' },
 ];
 
+
+const defaultProductAttributes = [
+  { code: 'size', name: 'سایز', type: 'text', options: [], isRequired: false, isSystem: true, sort: 10 },
+  { code: 'quality', name: 'کیفیت', type: 'select', options: ['ممتاز', 'درجه یک', 'درجه دو', 'درجه سه'], isRequired: false, isSystem: true, sort: 20 },
+  { code: 'color', name: 'رنگ', type: 'text', options: [], isRequired: false, isSystem: true, sort: 30 },
+  { code: 'weight', name: 'وزن', type: 'number', options: [], unit: 'کیلوگرم', isRequired: false, isSystem: true, sort: 40 },
+  { code: 'origin', name: 'محل تولید', type: 'text', options: [], isRequired: false, isSystem: true, sort: 50 },
+  { code: 'packaging', name: 'نوع بسته‌بندی', type: 'select', options: ['فله', 'بسته', 'کارتن', 'کیسه', 'جعبه'], isRequired: false, isSystem: true, sort: 60 },
+];
+
 const defaultAccounts = [
   { code: '1100', name: 'صندوق و بانک', type: 'asset' },
   { code: '1200', name: 'حساب‌های دریافتنی', type: 'asset' },
@@ -38,12 +48,14 @@ export class TenantBootstrapService {
     const units = db.collection('units');
     const warehouses = db.collection('warehouses');
     const accounts = db.collection('chart_of_accounts');
+    const attributes = db.collection('product_attribute_definitions');
     const settings = db.collection<TenantBusinessSettings>('business_settings');
 
     await Promise.all([
       units.createIndex({ code: 1 }, { unique: true }),
       warehouses.createIndex({ code: 1 }, { unique: true }),
       accounts.createIndex({ code: 1 }, { unique: true }),
+      attributes.createIndex({ code: 1 }, { unique: true }),
       // MongoDB creates the unique _id index automatically; do not recreate it.
     ]);
 
@@ -64,6 +76,13 @@ export class TenantBootstrapService {
     );
     await Promise.all(defaultAccounts.map(account =>
       accounts.updateOne({ code: account.code }, { $setOnInsert: { ...account, isSystem: true, isActive: true, createdAt: new Date() } }, { upsert: true }),
+    ));
+    await Promise.all(defaultProductAttributes.map(attribute =>
+      attributes.updateOne(
+        { code: attribute.code },
+        { $setOnInsert: { ...attribute, isActive: true, archivedAt: null, createdAt: new Date() } },
+        { upsert: true },
+      ),
     ));
     await settings.updateOne(
       { _id: 'default' },
