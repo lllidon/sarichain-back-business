@@ -5,7 +5,7 @@ import { CoreIntegrationService } from './core-integration.service';
 
 class CitiesQuery {
   @IsString()
-  @Matches(/^\\d{1,10}$/)
+  @Matches(/^\d{1,10}$/)
   provinceCode!: string;
 
   @IsOptional()
