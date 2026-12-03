@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { ConfigService } from '@nestjs/config';
 import { isObjectIdOrHexString } from 'mongoose';
 import { tenantModel } from '../../common/tenant-model';
+import type { TenantBusinessSettings } from '../../common/tenant-settings';
 import { TenantRequest } from '../../common/tenant-request';
 import { CoreIntegrationService, CoreCatalogCollection } from '../core-integration/core-integration.service';
 import { BusinessBrandSchema, BusinessCategorySchema, BusinessProductSchema } from './catalog.schemas';
@@ -222,7 +223,7 @@ export class CatalogService {
       const brand = await this.importCoreBrand(request, String(brandCoreId));
       brandId = String(brand._id);
     }
-    const settings = await request.tenantConnection.collection('business_settings').findOne({ _id: 'default' });
+    const settings = await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' });
     const data: ProductDto = {
       name: overrides.name ?? item.name,
       sku: overrides.sku ?? item.sku,
@@ -281,7 +282,7 @@ export class CatalogService {
 
   private async saveProduct(request: TenantRequest, input: ProductDto, source: 'core' | 'custom', coreProductId?: string, coreSku?: string) {
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
-    const settings = await request.tenantConnection.collection('business_settings').findOne({ _id: 'default' });
+    const settings = await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' });
     await this.validateProductReferences(request, input);
     if (input.prices && (input.prices.length > 3 || new Set(input.prices.map(price => price.tierCode)).size !== input.prices.length)) {
       throw new BadRequestException('حداکثر سه سطح قیمت غیرتکراری مجاز است.');
