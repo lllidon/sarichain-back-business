@@ -306,8 +306,15 @@ export class InventoryService {
   async createWarehouse(request: TenantRequest, input: WarehouseDto) {
     const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
     await warehouses.init();
+    const { latitude, longitude, ...fields } = input;
+    const location = this.buildWarehouseLocation(latitude, longitude);
     try {
-      return await warehouses.create({ ...input, code: input.code.trim().toUpperCase(), isActive: true });
+      return await warehouses.create({
+        ...fields,
+        ...(location ? { location } : {}),
+        code: input.code.trim().toUpperCase(),
+        isActive: true,
+      });
     } catch (error) {
       if (this.isDuplicateKey(error)) throw new ConflictException('کد انبار تکراری است.');
       throw error;
@@ -319,13 +326,35 @@ export class InventoryService {
     const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
     const warehouse = await warehouses.findOne({ _id: id, archivedAt: null }).exec();
     if (!warehouse) throw new NotFoundException('انبار پیدا نشد.');
-    warehouse.set(Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)));
+    const { latitude, longitude, ...fields } = input;
+    warehouse.set(Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
+    if (latitude !== undefined || longitude !== undefined) {
+      warehouse.location = latitude == null && longitude == null
+        ? undefined
+        : this.buildWarehouseLocation(latitude, longitude);
+    }
     try {
       return await warehouse.save();
     } catch (error) {
       if (this.isDuplicateKey(error)) throw new ConflictException('کد انبار تکراری است.');
       throw error;
     }
+  }
+
+  private buildWarehouseLocation(latitude?: number | null, longitude?: number | null) {
+    const hasLatitude = latitude !== undefined && latitude !== null;
+    const hasLongitude = longitude !== undefined && longitude !== null;
+    if (!hasLatitude && !hasLongitude) return undefined;
+    if (!hasLatitude || !hasLongitude) {
+      throw new BadRequestException('برای ثبت موقعیت، طول و عرض جغرافیایی هر دو الزامی هستند.');
+    }
+    if (
+      !Number.isFinite(latitude) || Number(latitude) < -90 || Number(latitude) > 90 ||
+      !Number.isFinite(longitude) || Number(longitude) < -180 || Number(longitude) > 180
+    ) {
+      throw new BadRequestException('مختصات جغرافیایی انبار معتبر نیست.');
+    }
+    return { type: 'Point' as const, coordinates: [Number(longitude), Number(latitude)] };
   }
 
   async archiveWarehouse(request: TenantRequest, id: string) {
