@@ -34,7 +34,7 @@ export class WarehouseDto {
   @IsOptional()
   @IsString()
   @Length(1, 10)
-  @Matches(/^\\d{1,10}$/)
+  @Matches(/^\d{1,10}$/)
   provinceCode?: string;
 
   @ApiPropertyOptional({ maxLength: 100 })
@@ -47,7 +47,7 @@ export class WarehouseDto {
   @IsOptional()
   @IsString()
   @Length(1, 10)
-  @Matches(/^\\d{1,10}$/)
+  @Matches(/^\d{1,10}$/)
   cityCode?: string;
 
   @ApiPropertyOptional({ minimum: -90, maximum: 90, description: 'Latitude in decimal degrees.' })
