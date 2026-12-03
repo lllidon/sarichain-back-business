@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Headers, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ThrottlerGuard } from '@nestjs/throttler';
 import { TenantRequest } from '../../common/tenant-request';
 import { AuthService } from './auth.service';
-import { BusinessLoginDto, ChangeBusinessPasswordDto, RefreshSessionDto } from './auth.dto';
+import { BusinessLoginDto, BusinessLookupDto, CoreAccountLoginDto, ChangeBusinessPasswordDto, RefreshSessionDto } from './auth.dto';
 import { TenantAccessGuard } from './tenant-access.guard';
 
 @ApiTags('auth')
@@ -11,8 +11,17 @@ import { TenantAccessGuard } from './tenant-access.guard';
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
+  @Post('business-lookup')
+  @UseGuards(ThrottlerGuard)
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'یافتن کسب‌وکار با شناسه یا نام دقیق' })
+  lookupBusiness(@Body() input: BusinessLookupDto) {
+    return this.auth.lookupBusiness(input);
+  }
+
   @Post('login')
   @UseGuards(ThrottlerGuard)
+  @Header('Cache-Control', 'no-store')
   @ApiOperation({ summary: 'ورود کاربر داخلی کسب‌وکار' })
   login(@Body() input: BusinessLoginDto, @Headers('user-agent') userAgent?: string) {
     return this.auth.login(input, userAgent);
@@ -20,12 +29,13 @@ export class AuthController {
 
   @Post('core-session')
   @UseGuards(ThrottlerGuard)
-  @ApiOperation({ summary: 'ورود مدیر کسب‌وکار با حساب تأییدشده دهات' })
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'ورود مدیر کسب‌وکار با نام کاربری و رمز عبور حساب دهات' })
   coreSession(
-    @Headers('authorization') authorization?: string,
+    @Body() input: CoreAccountLoginDto,
     @Headers('user-agent') userAgent?: string,
   ) {
-    return this.auth.coreSession(authorization, userAgent);
+    return this.auth.coreSession(input, userAgent);
   }
 
   @Post('refresh')

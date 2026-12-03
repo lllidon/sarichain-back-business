@@ -22,7 +22,9 @@ export class CoreIntegrationService {
 
   constructor(private readonly config: ConfigService) {}
 
-  async resolveTenant(businessId?: string, coreAccessToken?: string): Promise<TenantDatabaseDescriptor> {
+  async resolveTenant(input: { businessId?: string; businessName?: string; coreAccessToken?: string } = {}): Promise<TenantDatabaseDescriptor> {
+    const { businessId, businessName, coreAccessToken } = input;
+    if (businessId && businessName) throw new ServiceUnavailableException('شناسه و نام کسب‌وکار را هم‌زمان ارسال نکنید.');
     if (businessId && !coreAccessToken) {
       const cached = this.tenantCache.get(businessId);
       if (cached && cached.expiresAt > Date.now()) return cached.value;
@@ -43,7 +45,7 @@ export class CoreIntegrationService {
           'x-internal-service-token': serviceToken,
           ...(coreAccessToken ? { authorization: 'Bearer ' + coreAccessToken } : {}),
         },
-        body: JSON.stringify(businessId ? { businessId } : {}),
+        body: JSON.stringify({ ...(businessId ? { businessId } : {}), ...(businessName ? { businessName } : {}) }),
         signal: AbortSignal.timeout(7000),
       });
     } catch {
@@ -80,6 +82,38 @@ export class CoreIntegrationService {
     return descriptor;
   }
 
+  async authenticateMarketplaceAccount(username: string, password: string): Promise<string> {
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
+    if (!baseUrl) throw new ServiceUnavailableException('اتصال به حساب دهات پیکربندی نشده است.');
+
+    let response: Response;
+    try {
+      response = await fetch(baseUrl + '/api/marketplace/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ phone: username.trim(), password }),
+        signal: AbortSignal.timeout(7000),
+      });
+    } catch {
+      throw new ServiceUnavailableException('سرویس ورود دهات در دسترس نیست.');
+    }
+
+    if (response.status === 401) throw new UnauthorizedException('نام کاربری یا رمز عبور دهات صحیح نیست.');
+    if (response.status === 403) throw new ForbiddenException('دسترسی این حساب دهات فعال نیست.');
+    if (response.status === 400) throw new UnauthorizedException('نام کاربری حساب دهات باید شماره موبایل ثبت‌شده باشد.');
+    if (!response.ok) throw new ServiceUnavailableException('ورود به حساب دهات ناموفق بود.');
+
+    let payload: { accessToken?: string };
+    try {
+      payload = await response.json() as { accessToken?: string };
+    } catch {
+      throw new ServiceUnavailableException('پاسخ سرویس ورود دهات معتبر نیست.');
+    }
+    if (typeof payload.accessToken !== 'string' || !payload.accessToken) {
+      throw new ServiceUnavailableException('توکن نشست از دهات دریافت نشد.');
+    }
+    return payload.accessToken;
+  }
   async listCoreCatalog(collection: CoreCatalogCollection, page = 1, limit = 25, search?: string) {
     return this.requestCatalog(collection, undefined, { page, limit, search });
   }
