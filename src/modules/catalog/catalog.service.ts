@@ -327,13 +327,31 @@ export class CatalogService {
       return existing;
     }
     const item = await this.core.getCoreCatalogItem('products', id) as any;
-    const categoryCoreId = String(item.categoryId?._id ?? item.categoryId ?? '');
-    if (!categoryCoreId) throw new BadRequestException('محصول مرکزی دسته‌بندی معتبر ندارد.');
-    const category = await this.importCoreCategory(request, categoryCoreId);
+    let category: any;
+    if (overrides.categoryId) {
+      if (!isObjectIdOrHexString(overrides.categoryId)) {
+        throw new BadRequestException('شناسه دسته‌بندی انتخاب‌شده معتبر نیست.');
+      }
+      const categories = tenantModel<any>(request.tenantConnection, 'BusinessCategory', BusinessCategorySchema, 'business_categories');
+      category = await categories.findOne({
+        _id: overrides.categoryId,
+        isActive: true,
+        archivedAt: null,
+      }).lean().exec();
+      if (!category) throw new BadRequestException('دسته‌بندی انتخاب‌شده در کاتالوگ کسب‌وکار معتبر نیست.');
+    } else {
+      const categoryCoreId = this.referenceId(item.categoryId)
+        || this.referenceId(item.category)
+        || this.referenceId(item.category_id);
+      if (!isObjectIdOrHexString(categoryCoreId)) {
+        throw new BadRequestException('محصول مرکزی دسته‌بندی معتبر ندارد؛ یک دسته‌بندی کسب‌وکار انتخاب کنید.');
+      }
+      category = await this.importCoreCategory(request, categoryCoreId);
+    }
     let brandId: string | undefined;
-    const brandCoreId = item.brandId?._id ?? item.brandId;
-    if (brandCoreId) {
-      const brand = await this.importCoreBrand(request, String(brandCoreId));
+    const brandCoreId = this.referenceId(item.brandId) || this.referenceId(item.brand);
+    if (brandCoreId && isObjectIdOrHexString(brandCoreId)) {
+      const brand = await this.importCoreBrand(request, brandCoreId);
       brandId = String(brand._id);
     }
     const settings = await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' });
@@ -449,6 +467,28 @@ export class CatalogService {
       if (this.isDuplicateKey(error)) throw new ConflictException('SKU، بارکد یا محصول مرکزی قبلاً ثبت شده است.');
       throw error;
     }
+  }
+
+  private referenceId(value: unknown): string {
+    if (typeof value === 'string') return value.trim();
+    if (!value || typeof value !== 'object') return '';
+    const reference = value as Record<string, unknown>;
+    const candidate = reference._id ?? reference.id ?? reference.$oid;
+    if (typeof candidate === 'string') return candidate.trim();
+    if (candidate && typeof candidate === 'object' && 'toHexString' in candidate &&
+        typeof (candidate as { toHexString?: unknown }).toHexString === 'function') {
+      return (candidate as { toHexString(): string }).toHexString();
+    }
+    if (candidate && typeof candidate === 'object' && 'toString' in candidate &&
+        typeof (candidate as { toString?: unknown }).toString === 'function') {
+      const result = String(candidate);
+      if (result !== '[object Object]') return result;
+    }
+    if ('toHexString' in reference && typeof reference.toHexString === 'function') {
+      return (reference.toHexString as () => string)();
+    }
+    const result = String(value);
+    return result !== '[object Object]' ? result : '';
   }
 
   private normalizeBaseUnitCode(value?: unknown): string {
