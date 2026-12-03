@@ -346,7 +346,18 @@ export class CatalogService {
       if (!isObjectIdOrHexString(categoryCoreId)) {
         throw new BadRequestException('محصول مرکزی دسته‌بندی معتبر ندارد؛ یک دسته‌بندی کسب‌وکار انتخاب کنید.');
       }
-      category = await this.importCoreCategory(request, categoryCoreId);
+      try {
+        category = await this.importCoreCategory(request, categoryCoreId);
+      } catch (error) {
+        const status = typeof error === 'object' && error !== null && 'getStatus' in error &&
+          typeof (error as { getStatus?: unknown }).getStatus === 'function'
+          ? (error as { getStatus(): number }).getStatus()
+          : undefined;
+        if (status === 400 || status === 403 || status === 404) {
+          throw new BadRequestException('دسته‌بندی مرکزی این محصول در دهات موجود نیست یا قابل استفاده نیست؛ یک دسته‌بندی کسب‌وکار انتخاب کنید.');
+        }
+        throw error;
+      }
     }
     let brandId: string | undefined;
     const brandCoreId = this.referenceId(item.brandId) || this.referenceId(item.brand);
