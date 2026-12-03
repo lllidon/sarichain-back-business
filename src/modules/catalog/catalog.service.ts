@@ -467,9 +467,9 @@ export class CatalogService {
   }
 
   private async ensureCategoryCode(request: TenantRequest, category: any) {
-    if (/^\\d{2}$/.test(String(category.code ?? ''))) return category;
+    if (/^\d{2}$/.test(String(category.code ?? ''))) return category;
     const categories = tenantModel<any>(request.tenantConnection, 'BusinessCategory', BusinessCategorySchema, 'business_categories');
-    const last = await categories.findOne({ code: /^\\d{2}$/ }).sort({ code: -1 }).lean().exec();
+    const last = await categories.findOne({ code: /^\d{2}$/ }).sort({ code: -1 }).lean().exec();
     const next = await this.nextSequence(request, 'category-code', Number(last?.code ?? 0));
     if (next > 99) throw new BadRequestException('ظرفیت کدهای دو رقمی دسته‌بندی تکمیل شده است.');
     const code = String(next).padStart(2, '0');
@@ -485,12 +485,8 @@ export class CatalogService {
   private async generateProductSku(request: TenantRequest, category: any): Promise<string> {
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
     const code = String(category.code ?? '');
-    if (!/^\\d{2}$/.test(code)) throw new BadRequestException('کد دسته‌بندی محصول معتبر نیست.');
-    const pattern = new RegExp('^' + code + '\\\\d{4}
-    return typeof error === 'object' && error !== null && 'code' in error && error.code === 11000;
-  }
-}
-);
+    if (!/^\d{2}$/.test(code)) throw new BadRequestException('کد دسته‌بندی محصول معتبر نیست.');
+    const pattern = new RegExp('^' + code + '\\d{4}$');
     const last = await products.findOne({ categoryId: category._id, sku: pattern }).sort({ sku: -1 }).lean().exec();
     const key = 'product:' + String(category._id);
     let next = await this.nextSequence(request, key, Number(String(last?.sku ?? '').slice(2)) || 0);
