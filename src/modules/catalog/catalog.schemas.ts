@@ -67,7 +67,7 @@ export const BusinessProductSchema = new Schema({
   gallery: { type: [String], default: [] },
   categoryId: { type: Schema.Types.ObjectId, ref: 'BusinessCategory', required: true },
   brandId: { type: Schema.Types.ObjectId, ref: 'BusinessBrand', default: null },
-  baseUnitCode: { type: String, required: true, trim: true, lowercase: true },
+  baseUnitCode: { type: String, required: true, trim: true, lowercase: true, default: 'kg' },
   secondaryUnitCode: { type: String, trim: true, lowercase: true, default: null },
   secondaryToBaseNumerator: {
     type: Number,
