@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { randomUUID } from 'node:crypto';
 import { Types, isObjectIdOrHexString } from 'mongoose';
 import { tenantModel } from '../../common/tenant-model';
+import type { TenantBusinessSettings } from '../../common/tenant-settings';
 import { TenantRequest } from '../../common/tenant-request';
 import { AccountingService } from '../accounting/accounting.service';
 import { BusinessProductSchema } from '../catalog/catalog.schemas';
@@ -28,7 +29,7 @@ export class SalesService {
     if (!warehouse) throw new BadRequestException('انبار فعال پیدا نشد.');
     const existing = await carts.findOne({ customerId: input.customerId, status: 'open' }).lean().exec();
     if (existing) return existing;
-    const settings = await request.tenantConnection.collection('business_settings').findOne({ _id: 'default' });
+    const settings = await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' });
     try {
       return await carts.create({
         customerId: input.customerId,
@@ -73,7 +74,7 @@ export class SalesService {
     if (!Number.isSafeInteger(discountMinor) || discountMinor < 0 || discountMinor > grossMinor) {
       throw new BadRequestException('مبلغ تخفیف از مبلغ ردیف بیشتر است یا معتبر نیست.');
     }
-    const settings = await request.tenantConnection.collection('business_settings').findOne({ _id: 'default' });
+    const settings = await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' });
     const taxRateBps = Number(settings?.taxRateBps ?? 0);
     const taxMinor = Math.round((grossMinor - discountMinor) * taxRateBps / 10_000);
     const conversionNumerator = input.unitCode === product.baseUnitCode ? 1 : Number(product.secondaryToBaseNumerator);
