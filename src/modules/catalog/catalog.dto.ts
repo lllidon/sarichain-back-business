@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { Allow, ArrayMaxSize, IsArray, IsBoolean, IsDefined, IsIn, IsInt, IsMongoId, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { Allow, ArrayMaxSize, IsArray, IsBoolean, IsDefined, IsIn, IsInt, IsMongoId, IsOptional, IsString, Length, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 export class CategoryDto {
   @ApiProperty()
@@ -146,10 +146,11 @@ export class ProductDto {
   @IsMongoId()
   brandId?: string;
 
-  @ApiProperty()
+  @ApiPropertyOptional({ default: 'kg', description: 'Optional; defaults to kilogram (kg).' })
+  @ValidateIf((_object, value) => value !== undefined && value !== null && String(value).trim() !== '')
   @IsString()
   @Length(1, 30)
-  baseUnitCode!: string;
+  baseUnitCode?: string;
 
   @ApiPropertyOptional()
   @IsOptional()
