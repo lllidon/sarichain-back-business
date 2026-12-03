@@ -43,7 +43,6 @@ export class InventoryService {
     const leaseAvailable = {
       $or: [
         { leaseUntil: { $exists: false } },
-        { leaseUntil: null },
         { leaseUntil: { $lte: now } },
       ],
     };
@@ -54,7 +53,6 @@ export class InventoryService {
             {
               $or: [
                 { nextAttemptAt: { $exists: false } },
-                { nextAttemptAt: null },
                 { nextAttemptAt: { $lte: now } },
               ],
             },
