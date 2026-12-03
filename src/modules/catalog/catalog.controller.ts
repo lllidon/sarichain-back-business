@@ -4,7 +4,7 @@ import { TenantRequest } from '../../common/tenant-request';
 import { RequirePermissions } from '../auth/access';
 import { BusinessPermissionsGuard } from '../auth/business-permissions.guard';
 import { TenantAccessGuard } from '../auth/tenant-access.guard';
-import { BrandDto, CategoryDto, ProductDto, UpdateBrandDto, UpdateCategoryDto, UpdateProductDto } from './catalog.dto';
+import { BrandDto, CategoryDto, ProductAttributeDefinitionDto, ProductDto, UpdateBrandDto, UpdateCategoryDto, UpdateProductAttributeDefinitionDto, UpdateProductDto } from './catalog.dto';
 import { CatalogService } from './catalog.service';
 
 @ApiTags('business-catalog')
@@ -53,6 +53,30 @@ export class CatalogController {
   @RequirePermissions('catalog.write')
   archiveCategory(@Req() request: TenantRequest, @Param('id') id: string) {
     return this.catalog.archiveCategory(request, id);
+  }
+
+  @Get('attributes')
+  @RequirePermissions('catalog.read')
+  attributes(@Req() request: TenantRequest) {
+    return this.catalog.listAttributes(request);
+  }
+
+  @Post('attributes')
+  @RequirePermissions('catalog.write')
+  createAttribute(@Req() request: TenantRequest, @Body() input: ProductAttributeDefinitionDto) {
+    return this.catalog.createAttribute(request, input);
+  }
+
+  @Patch('attributes/:id')
+  @RequirePermissions('catalog.write')
+  updateAttribute(@Req() request: TenantRequest, @Param('id') id: string, @Body() input: UpdateProductAttributeDefinitionDto) {
+    return this.catalog.updateAttribute(request, id, input);
+  }
+
+  @Delete('attributes/:id')
+  @RequirePermissions('catalog.write')
+  archiveAttribute(@Req() request: TenantRequest, @Param('id') id: string) {
+    return this.catalog.archiveAttribute(request, id);
   }
 
   @Get('brands')
