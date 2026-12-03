@@ -25,7 +25,7 @@ export class InventoryService {
     }
 
     const now = new Date();
-    await db.collection('integration_sync_state').updateOne(
+    await db.collection<{ _id: string; lastStartedAt?: Date; updatedAt?: Date }>('integration_sync_state').updateOne(
       { _id: 'marketplace-catalog-v2' },
       { $set: { lastStartedAt: now, updatedAt: now } },
       { upsert: true },
