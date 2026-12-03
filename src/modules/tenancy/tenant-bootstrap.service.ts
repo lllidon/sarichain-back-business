@@ -48,7 +48,14 @@ export class TenantBootstrapService {
     ]);
 
     await Promise.all(defaultUnits.map(unit =>
-      units.updateOne({ code: unit.code }, { $setOnInsert: { ...unit, isActive: true, createdAt: new Date() } }, { upsert: true }),
+      units.updateOne(
+        { code: unit.code },
+        {
+          $set: { name: unit.name, dimension: unit.dimension, isSystem: true, isActive: true },
+          $setOnInsert: { code: unit.code, createdAt: new Date() },
+        },
+        { upsert: true },
+      ),
     ));
     await warehouses.updateOne(
       { code: 'MAIN' },
