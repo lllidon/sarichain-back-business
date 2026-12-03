@@ -61,7 +61,7 @@ export class InventoryService {
     if (productId && !isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
     const db = request.tenantConnection.db;
     if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
-    const collection = db.collection('marketplace_sync_states');
+    const collection = db.collection<any>('marketplace_sync_states');
     const filter = productId ? { _id: productId } : {};
     const [items, total] = await Promise.all([
       collection.find(filter).sort({ updatedAt: -1 }).limit(500).toArray(),
@@ -167,7 +167,7 @@ export class InventoryService {
     };
     if (incrementAttempt) update.$inc = { attemptCount: 1 };
     try {
-      await db.collection('marketplace_sync_states').updateOne(
+      await db.collection<any>('marketplace_sync_states').updateOne(
         { _id: productId },
         update,
         { upsert: true },
@@ -192,7 +192,7 @@ export class InventoryService {
         const result = await this.syncMarketplaceProduct(request, productId);
         await this.recordMarketplaceSyncState(request, productId, {
           status: result.status,
-          reason: result.reason ?? null,
+          reason: 'reason' in result ? result.reason : null,
           lastCompletedAt: new Date(),
           ...(result.status === 'published' ? {
             stock: result.stock,
