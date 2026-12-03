@@ -118,6 +118,13 @@ export class CoreIntegrationService {
     return this.fetchCoreLocations('/locations/provinces');
   }
 
+  async getCoreCity(code: string) {
+    if (!/^\\d{1,10}$/.test(code ?? '')) {
+      throw new BadRequestException('کد شهر معتبر نیست.');
+    }
+    return this.fetchCoreLocations('/locations/cities/' + encodeURIComponent(code));
+  }
+
   async listCities(provinceCode: string, page = 1, limit = 100) {
     if (!/^\d{1,10}$/.test(provinceCode ?? '')) {
       throw new BadRequestException('کد استان معتبر نیست.');
@@ -143,6 +150,7 @@ export class CoreIntegrationService {
     } catch {
       throw new ServiceUnavailableException('دریافت اطلاعات استان و شهر از دهات ناموفق بود.');
     }
+    if (response.status === 404) throw new BadRequestException('شهر انتخاب‌شده در فهرست دهات وجود ندارد.');
     if (!response.ok) {
       throw new ServiceUnavailableException('فهرست موقعیت‌های جغرافیایی دهات در دسترس نیست.');
     }
