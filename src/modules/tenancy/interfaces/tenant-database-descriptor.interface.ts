@@ -9,4 +9,5 @@ export interface TenantDatabaseDescriptor {
   clusterId: string;
   databaseName: string;
   schemaVersion?: number;
+  business?: { coreMemberId: string; name?: string; phone?: string; email?: string; code?: string };
 }
