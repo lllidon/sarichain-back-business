@@ -102,13 +102,13 @@ export class TenantBootstrapService {
       { upsert: true },
     );
     await settings.updateOne(
-      { _id: 'default', storeCode: { $exists: false } },
+      { _id: 'default', $or: [{ storeCode: { $exists: false } }, { storeCode: null }, { storeCode: '' }] },
       { $set: { storeCode: this.defaultStoreCode(businessName), updatedAt: new Date() } },
     );
   }
 
   private defaultStoreCode(businessName: string): string {
     const latin = String(businessName ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    return latin.slice(0, 3) || 'DEK';
+    return latin.length >= 2 ? latin.slice(0, 3) : 'DEK';
   }
 }
