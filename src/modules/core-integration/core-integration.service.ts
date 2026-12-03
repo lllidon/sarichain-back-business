@@ -1,4 +1,4 @@
-import { Injectable, ServiceUnavailableException, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 export type CoreCatalogCollection = 'products' | 'categories' | 'brands';
@@ -52,8 +52,10 @@ export class CoreIntegrationService {
       throw new ServiceUnavailableException('هسته دهات در دسترس نیست.');
     }
 
+    if (response.status === 400) throw new BadRequestException('شناسه یا نام کسب‌وکار معتبر نیست.');
     if (response.status === 401) throw new UnauthorizedException('اعتبار دسترسی کسب‌وکار تأیید نشد.');
-    if (response.status === 403) throw new ForbiddenException('این حساب مجوز استفاده از پنل کسب‌وکار را ندارد.');
+    if (response.status === 403) throw new ForbiddenException('کسب‌وکار تأییدشده‌ای با این مشخصات پیدا نشد یا دسترسی آن فعال نیست.');
+    if (response.status === 409) throw new ConflictException('نام کسب‌وکار یکتا نیست؛ از شناسه ۲۴ کاراکتری استفاده کنید.');
     if (!response.ok) throw new ServiceUnavailableException('دریافت اطلاعات کسب‌وکار از هسته ناموفق بود.');
 
     let descriptor: TenantDatabaseDescriptor;
