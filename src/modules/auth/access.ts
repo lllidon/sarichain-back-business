@@ -36,7 +36,7 @@ const rolePermissions: Record<BusinessRole, readonly string[]> = {
   cashier: [
     'customers.read', 'customers.write', 'catalog.read', 'pricing.read',
     'carts.manage', 'invoices.read', 'invoices.create', 'invoices.issue',
-    'payments.create', 'warehouses.read',
+    'payments.create', 'warehouses.read', 'inventory.read',
   ],
 };
 
