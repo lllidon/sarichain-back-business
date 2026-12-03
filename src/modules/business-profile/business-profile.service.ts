@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { TenantRequest } from '../../common/tenant-request';
 import { UpdateBusinessProfileDto } from './business-profile.dto';
 
@@ -22,7 +22,7 @@ export class BusinessProfileService {
     if (!db) throw new Error('Tenant database is not connected.');
     const storeCode = String(input.storeCode ?? '').trim().toUpperCase();
     if (!/^[A-Z0-9]{2,6}$/.test(storeCode)) {
-      throw new Error('کد اختصاری فروشگاه باید ۲ تا ۶ حرف یا رقم لاتین باشد.');
+      throw new BadRequestException('کد اختصاری فروشگاه باید ۲ تا ۶ حرف یا رقم لاتین باشد.');
     }
     await db.collection('business_settings').updateOne(
       { _id: 'default' },
