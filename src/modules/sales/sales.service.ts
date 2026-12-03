@@ -27,22 +27,45 @@ export class SalesService {
     if (!customer) throw new BadRequestException('مشتری فعال پیدا نشد.');
     const warehouse = await warehouses.findOne({ _id: input.warehouseId, isActive: true, archivedAt: null }).lean().exec();
     if (!warehouse) throw new BadRequestException('انبار فعال پیدا نشد.');
-    const existing = await carts.findOne({ customerId: input.customerId, status: 'open' }).lean().exec();
-    if (existing) return existing;
+    const existing = await carts.findOne({ customerId: input.customerId, status: 'open' }).exec();
+    if (existing) {
+      if (
+        String(existing.warehouseId) === String(input.warehouseId) &&
+        input.taxRateBps !== undefined &&
+        Number(existing.taxRateBps) !== input.taxRateBps
+      ) {
+        this.applyCartTaxRate(existing, input.taxRateBps);
+        await existing.save();
+      }
+      return existing;
+    }
     const settings = await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' });
+    const taxRateBps = Number(input.taxRateBps ?? settings?.taxRateBps ?? 0);
+    this.assertTaxRateBps(taxRateBps);
     try {
       return await carts.create({
         customerId: input.customerId,
         warehouseId: input.warehouseId,
         status: 'open',
+        taxRateBps,
         items: [],
         currencyCode: settings?.currencyCode ?? 'IRR',
         createdBy: request.actor.id,
       });
     } catch (error) {
       if (this.isDuplicateKey(error)) {
-        const duplicate = await carts.findOne({ customerId: input.customerId, status: 'open' }).lean().exec();
-        if (duplicate) return duplicate;
+        const duplicate = await carts.findOne({ customerId: input.customerId, status: 'open' }).exec();
+        if (duplicate) {
+          if (
+            String(duplicate.warehouseId) === String(input.warehouseId) &&
+            input.taxRateBps !== undefined &&
+            Number(duplicate.taxRateBps) !== input.taxRateBps
+          ) {
+            this.applyCartTaxRate(duplicate, input.taxRateBps);
+            await duplicate.save();
+          }
+          return duplicate;
+        }
       }
       throw error;
     }
@@ -74,8 +97,12 @@ export class SalesService {
     if (!Number.isSafeInteger(discountMinor) || discountMinor < 0 || discountMinor > grossMinor) {
       throw new BadRequestException('مبلغ تخفیف از مبلغ ردیف بیشتر است یا معتبر نیست.');
     }
-    const settings = await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' });
-    const taxRateBps = Number(settings?.taxRateBps ?? 0);
+    const settings = cart.taxRateBps == null && !cart.items?.length
+      ? await request.tenantConnection.collection<TenantBusinessSettings>('business_settings').findOne({ _id: 'default' })
+      : null;
+    const taxRateBps = Number(cart.taxRateBps ?? cart.items?.[0]?.taxRateBps ?? settings?.taxRateBps ?? 0);
+    this.assertTaxRateBps(taxRateBps);
+    cart.taxRateBps = taxRateBps;
     const taxMinor = Math.round((grossMinor - discountMinor) * taxRateBps / 10_000);
     const conversionNumerator = input.unitCode === product.baseUnitCode ? 1 : Number(product.secondaryToBaseNumerator);
     const conversionDenominator = input.unitCode === product.baseUnitCode ? 1 : Number(product.secondaryToBaseDenominator);
@@ -127,7 +154,10 @@ export class SalesService {
     if (!Number.isSafeInteger(discountMinor) || discountMinor < 0 || discountMinor > grossMinor) {
       throw new BadRequestException('مبلغ تخفیف ردیف معتبر نیست.');
     }
-    const taxMinor = Math.round((grossMinor - discountMinor) * Number(item.taxRateBps) / 10_000);
+    const taxRateBps = Number(cart.taxRateBps ?? item.taxRateBps ?? 0);
+    this.assertTaxRateBps(taxRateBps);
+    const taxMinor = Math.round((grossMinor - discountMinor) * taxRateBps / 10_000);
+    item.taxRateBps = taxRateBps;
     item.quantity = quantity;
     item.unitCode = unitCode;
     item.baseQuantity = baseQuantity;
@@ -192,6 +222,7 @@ export class SalesService {
         subtotalMinor: cart.subtotalMinor,
         discountMinor: cart.discountMinor,
         taxMinor: cart.taxMinor,
+        taxRateBps: Number(cart.taxRateBps ?? cart.items?.[0]?.taxRateBps ?? 0),
         totalMinor: cart.totalMinor,
         paidMinor: 0,
         dueMinor: cart.totalMinor,
@@ -357,6 +388,25 @@ export class SalesService {
 
   private assertOpenCart(cart: any) {
     if (cart.status !== 'open') throw new ConflictException('سبد خرید قبلاً به فاکتور تبدیل شده است.');
+  }
+
+  private assertTaxRateBps(taxRateBps: number) {
+    if (!Number.isSafeInteger(taxRateBps) || taxRateBps < 0 || taxRateBps > 2000) {
+      throw new BadRequestException('نرخ مالیات باید عدد صحیحی بین صفر تا ۲۰ درصد باشد.');
+    }
+  }
+
+  private applyCartTaxRate(cart: any, taxRateBps: number) {
+    this.assertTaxRateBps(taxRateBps);
+    cart.taxRateBps = taxRateBps;
+    for (const item of cart.items ?? []) {
+      const taxableAmount = Number(item.grossMinor) - Number(item.discountMinor);
+      item.taxRateBps = taxRateBps;
+      item.taxMinor = Math.round(taxableAmount * taxRateBps / 10_000);
+      item.totalMinor = taxableAmount + item.taxMinor;
+    }
+    this.recalculateCart(cart);
+    cart.markModified('items');
   }
 
   private recalculateCart(cart: any) {
