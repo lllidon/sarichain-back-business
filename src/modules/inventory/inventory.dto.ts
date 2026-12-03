@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsMongoId, IsNumber, IsOptional, IsString, Length, Max, Min } from 'class-validator';
+import { IsMongoId, IsNumber, IsOptional, IsString, Length, Matches, Max, Min } from 'class-validator';
 
 export class WarehouseDto {
   @ApiProperty({ example: 'BRANCH-01' })
@@ -23,6 +23,32 @@ export class WarehouseDto {
   @IsString()
   @Length(1, 1000)
   description?: string;
+
+  @ApiPropertyOptional({ maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 100)
+  province?: string;
+
+  @ApiPropertyOptional({ maxLength: 10 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 10)
+  @Matches(/^\\d{1,10}$/)
+  provinceCode?: string;
+
+  @ApiPropertyOptional({ maxLength: 100 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 100)
+  city?: string;
+
+  @ApiPropertyOptional({ maxLength: 10 })
+  @IsOptional()
+  @IsString()
+  @Length(1, 10)
+  @Matches(/^\\d{1,10}$/)
+  cityCode?: string;
 
   @ApiPropertyOptional({ minimum: -90, maximum: 90, description: 'Latitude in decimal degrees.' })
   @IsOptional()
