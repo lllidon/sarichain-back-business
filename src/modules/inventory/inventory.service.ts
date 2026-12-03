@@ -14,6 +14,48 @@ export class InventoryService {
 
   constructor(private readonly core: CoreIntegrationService) {}
 
+  async ensureMarketplaceSync(request: TenantRequest) {
+    const db = request.tenantConnection.db;
+    if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
+    const now = new Date();
+    try {
+      const claim = await db.collection('integration_sync_state').updateOne(
+        {
+          _id: 'marketplace-catalog',
+          $or: [{ nextAttemptAt: { $exists: false } }, { nextAttemptAt: { $lte: now } }],
+        },
+        {
+          $set: {
+            nextAttemptAt: new Date(now.getTime() + 5 * 60 * 1000),
+            lastStartedAt: now,
+          },
+        },
+        { upsert: true },
+      );
+      if (!claim.matchedCount && !claim.upsertedCount) return { scheduled: false, throttled: true };
+    } catch (error: any) {
+      if (error?.code === 11000) return { scheduled: false, throttled: true };
+      throw error;
+    }
+
+    void this.syncAllMarketplaceProducts(request).catch(error => {
+      this.logger.error(
+        'Marketplace backfill failed: ' + (error instanceof Error ? error.message : 'Unknown error'),
+      );
+    });
+    return { scheduled: true };
+  }
+
+  private async syncAllMarketplaceProducts(request: TenantRequest) {
+    const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
+    const rows = await products.find({
+      coreProductId: { $exists: true, $type: 'string' },
+    }).select('_id').sort({ name: 1, _id: 1 }).lean().exec();
+    for (const product of rows) {
+      await this.syncMarketplaceAfterMovement(request, String(product._id));
+    }
+  }
+
   async syncMarketplaceProduct(request: TenantRequest, productId: string) {
     if (!isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
