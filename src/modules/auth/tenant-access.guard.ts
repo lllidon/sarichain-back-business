@@ -57,7 +57,7 @@ export class TenantAccessGuard implements CanActivate {
       throw new UnauthorizedException('ساختار توکن دسترسی معتبر نیست.');
     }
 
-    const tenant = await this.core.resolveTenant(claims.businessId);
+    const tenant = await this.core.resolveTenant({ businessId: claims.businessId });
     const connection = await this.connections.getTenantConnection(tenant);
     const users = tenantModel(connection, 'BusinessUser', BusinessUserSchema, 'business_users');
     const sessions = tenantModel(connection, 'BusinessSession', BusinessSessionSchema, 'business_sessions');

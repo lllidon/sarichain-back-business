@@ -14,7 +14,7 @@ import { TenantConnectionManager } from '../tenancy/services/tenant-connection.m
 import { TenantBootstrapService } from '../tenancy/tenant-bootstrap.service';
 import { BusinessSessionSchema, BusinessUserSchema } from './business-auth.schemas';
 import { hashPassword, hashRefreshSecret, verifyPassword } from './password';
-import { BusinessLoginDto, ChangeBusinessPasswordDto } from './auth.dto';
+import { BusinessLoginDto, BusinessLookupDto, CoreAccountLoginDto, ChangeBusinessPasswordDto } from './auth.dto';
 
 @Injectable()
 export class AuthService {
@@ -93,7 +93,7 @@ export class AuthService {
   }
 
   async login(input: BusinessLoginDto, userAgent?: string) {
-    const descriptor = await this.core.resolveTenant(input.businessId);
+    const descriptor = await this.core.resolveTenant({ businessId: input.businessId });
     const connection = await this.connections.getTenantConnection(descriptor);
     await this.bootstrap.ensure(connection, descriptor.business.name);
     const { users } = this.models(connection);
@@ -112,11 +112,17 @@ export class AuthService {
     return this.issueSession(descriptor, connection, user, 'password', userAgent);
   }
 
-  async coreSession(authorization: string | undefined, userAgent?: string) {
-    const token = /^Bearer ([^\s]+)$/i.exec(authorization ?? '')?.[1];
-    if (!token) throw new UnauthorizedException('توکن ورود دهات ارسال نشده است.');
+  async lookupBusiness(input: BusinessLookupDto) {
+    const identifier = input.identifier.trim();
+    const descriptor = /^[a-f\d]{24}$/i.test(identifier)
+      ? await this.core.resolveTenant({ businessId: identifier })
+      : await this.core.resolveTenant({ businessName: identifier });
+    return { businessId: descriptor.businessId, business: { name: descriptor.business.name } };
+  }
 
-    const descriptor = await this.core.resolveTenant(undefined, token);
+  async coreSession(input: CoreAccountLoginDto, userAgent?: string) {
+    const token = await this.core.authenticateMarketplaceAccount(input.username, input.password);
+    const descriptor = await this.core.resolveTenant({ coreAccessToken: token });
     const connection = await this.connections.getTenantConnection(descriptor);
     await this.bootstrap.ensure(connection, descriptor.business.name);
     const { users } = this.models(connection);
@@ -152,7 +158,7 @@ export class AuthService {
     if (!match) throw new UnauthorizedException('توکن تمدید معتبر نیست.');
 
     const [, businessId, sessionId, secret] = match;
-    const descriptor = await this.core.resolveTenant(businessId);
+    const descriptor = await this.core.resolveTenant({ businessId });
     const connection = await this.connections.getTenantConnection(descriptor);
     const { users, sessions } = this.models(connection);
     const oldHash = hashRefreshSecret(secret);

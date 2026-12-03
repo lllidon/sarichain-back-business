@@ -1,7 +1,28 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsArray, IsEmail, IsIn, IsMongoId, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 import { businessRoles, BusinessRole } from './access';
 
+export class BusinessLookupDto {
+  @ApiProperty({ description: 'شناسه ۲۴ کاراکتری یا نام دقیق کسب‌وکار' })
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @Length(2, 160)
+  identifier!: string;
+}
+
+export class CoreAccountLoginDto {
+  @ApiProperty({ example: '09123456789', description: 'شماره موبایل حساب دهات' })
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString()
+  @Length(10, 14)
+  username!: string;
+
+  @ApiProperty({ format: 'password', minLength: 1, maxLength: 128 })
+  @IsString()
+  @Length(1, 128)
+  password!: string;
+}
 export class BusinessLoginDto {
   @ApiProperty({ example: '64f000000000000000000001' })
   @IsMongoId()
