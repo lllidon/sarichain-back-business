@@ -451,7 +451,7 @@ export class CatalogService {
   private async nextSequence(request: TenantRequest, key: string, initialValue = 0): Promise<number> {
     const db = request.tenantConnection.db;
     if (!db) throw new Error('Tenant database is not connected.');
-    const collection = db.collection('business_sequences');
+    const collection = db.collection<{ _id: string; value: number; updatedAt?: Date }>('business_sequences');
     await collection.updateOne({ _id: key }, { $max: { value: initialValue } }, { upsert: true });
     const result: any = await collection.findOneAndUpdate(
       { _id: key },
