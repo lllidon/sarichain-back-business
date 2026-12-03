@@ -82,7 +82,7 @@ export class CoreIntegrationService {
     items: TenantDatabaseDescriptor[];
     nextCursor: string | null;
   }> {
-    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
     if (!baseUrl || !serviceToken) {
       throw new ServiceUnavailableException('اتصال امن به فهرست کسب‌وکارهای دهات پیکربندی نشده است.');
