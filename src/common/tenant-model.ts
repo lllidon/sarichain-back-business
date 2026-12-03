@@ -7,5 +7,9 @@ export function tenantModel<T = Record<string, unknown>>(
   collection?: string,
 ): Model<T> {
   const existing = connection.models[name] as Model<T> | undefined;
-  return existing ?? connection.model<T>(name, schema, collection);
+  if (existing) return existing;
+
+  // Avoid triggering excessive TypeScript type instantiation in Mongoose's
+  // generic model() overloads. Keep the public helper type generic instead.
+  return connection.model(name, schema, collection) as Model<T>;
 }
