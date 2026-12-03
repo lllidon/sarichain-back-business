@@ -45,7 +45,8 @@ export class MarketplaceSyncScheduler implements OnModuleInit, OnModuleDestroy {
         for (const tenant of page.items) {
           try {
             const tenantConnection = await this.connections.getTenantConnection(tenant);
-            const request = {
+            const request: TenantRequest = {
+              headers: {},
               tenant,
               tenantConnection,
               actor: {
@@ -56,7 +57,10 @@ export class MarketplaceSyncScheduler implements OnModuleInit, OnModuleDestroy {
                 permissions: [],
                 sessionId: 'system',
               },
-            } as TenantRequest;
+              body: undefined,
+              params: {},
+              query: {},
+            };
             await this.inventory.ensureMarketplaceSync(request, 'scheduled', true);
             processed += 1;
           } catch (error) {
