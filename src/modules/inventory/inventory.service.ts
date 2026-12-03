@@ -305,11 +305,14 @@ export class InventoryService {
     const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
     await warehouses.init();
     const { latitude, longitude, ...fields } = input;
+    const placement = await this.resolveWarehousePlacement(input.provinceCode, input.cityCode);
     const location = this.buildWarehouseLocation(latitude, longitude);
+    if (!location) throw new BadRequestException('موقعیت دقیق انبار را روی نقشه انتخاب کنید.');
     try {
       return await warehouses.create({
         ...fields,
-        ...(location ? { location } : {}),
+        ...placement,
+        location,
         code: input.code.trim().toUpperCase(),
         isActive: true,
       });
@@ -325,7 +328,18 @@ export class InventoryService {
     const warehouse = await warehouses.findOne({ _id: id, archivedAt: null }).exec();
     if (!warehouse) throw new NotFoundException('انبار پیدا نشد.');
     const { latitude, longitude, ...fields } = input;
-    warehouse.set(Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)));
+    const hasPlacementChange = fields.provinceCode !== undefined || fields.cityCode !== undefined ||
+      fields.province !== undefined || fields.city !== undefined;
+    const placement = hasPlacementChange
+      ? await this.resolveWarehousePlacement(fields.provinceCode, fields.cityCode)
+      : {};
+    if (hasPlacementChange && (latitude === undefined || longitude === undefined)) {
+      throw new BadRequestException('پس از تغییر استان یا شهر، موقعیت را دوباره روی نقشه انتخاب کنید.');
+    }
+    warehouse.set({
+      ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
+      ...placement,
+    });
     if (latitude !== undefined || longitude !== undefined) {
       warehouse.location = latitude == null && longitude == null
         ? undefined
@@ -337,6 +351,26 @@ export class InventoryService {
       if (this.isDuplicateKey(error)) throw new ConflictException('کد انبار تکراری است.');
       throw error;
     }
+  }
+
+  private async resolveWarehousePlacement(provinceCode?: string, cityCode?: string) {
+    if (!provinceCode || !cityCode) {
+      throw new BadRequestException('استان و شهر انبار را از فهرست انتخاب کنید.');
+    }
+    const [provinces, city] = await Promise.all([
+      this.core.listProvinces() as Promise<Array<{ code: string; name: string }>>,
+      this.core.getCoreCity(cityCode) as Promise<{ code: string; name: string; provinceCode: string }>,
+    ]);
+    const province = provinces.find(item => item.code === provinceCode);
+    if (!province || city.provinceCode !== provinceCode) {
+      throw new BadRequestException('شهر انتخاب‌شده متعلق به استان انتخاب‌شده نیست.');
+    }
+    return {
+      province: province.name,
+      provinceCode: province.code,
+      city: city.name,
+      cityCode: city.code,
+    };
   }
 
   private buildWarehouseLocation(latitude?: number | null, longitude?: number | null) {
