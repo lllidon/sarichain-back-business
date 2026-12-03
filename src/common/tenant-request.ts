@@ -1,12 +1,12 @@
 import { Connection } from 'mongoose';
 import { TenantDatabaseDescriptor } from '../modules/tenancy/interfaces/tenant-database-descriptor.interface';
-import { BusinessRole } from '../modules/auth/access';
 
 export interface BusinessActor {
   id: string;
   name: string;
   username: string;
-  role: BusinessRole;
+  role: string;
+  roleName?: string;
   permissions: readonly string[];
   sessionId: string;
 }

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Connection } from 'mongoose';
 import { ConfigService } from '@nestjs/config';
 import type { TenantBusinessSettings } from '../../common/tenant-settings';
+import { systemRoleDefinitions } from '../auth/access';
 
 const defaultUnits = [
   { code: 'piece', name: 'عدد', dimension: 'count' },
@@ -14,7 +15,6 @@ const defaultUnits = [
   { code: 'pack', name: 'بسته', dimension: 'package' },
   { code: 'meter', name: 'متر', dimension: 'length' },
 ];
-
 
 const defaultProductAttributes = [
   { code: 'size', name: 'سایز', type: 'text', options: [], isRequired: false, isSystem: true, sort: 10 },
@@ -41,7 +41,7 @@ const defaultAccounts = [
 export class TenantBootstrapService {
   constructor(private readonly config: ConfigService) {}
 
-  async ensure(connection: Connection, businessName: string): Promise<void> {
+  async ensure(connection: Connection, businessName: string, businessCode?: string): Promise<void> {
     const db = connection.db;
     if (!db) throw new Error('Tenant database connection is not ready.');
 
@@ -50,22 +50,21 @@ export class TenantBootstrapService {
     const accounts = db.collection('chart_of_accounts');
     const attributes = db.collection('product_attribute_definitions');
     const settings = db.collection<TenantBusinessSettings>('business_settings');
+    const roles = db.collection('business_roles');
 
     await Promise.all([
       units.createIndex({ code: 1 }, { unique: true }),
       warehouses.createIndex({ code: 1 }, { unique: true }),
       accounts.createIndex({ code: 1 }, { unique: true }),
       attributes.createIndex({ code: 1 }, { unique: true }),
-      // MongoDB creates the unique _id index automatically; do not recreate it.
+      roles.createIndex({ code: 1 }, { unique: true }),
     ]);
 
     await Promise.all(defaultUnits.map(unit =>
       units.updateOne(
         { code: unit.code },
-        {
-          $set: { name: unit.name, dimension: unit.dimension, isSystem: true, isActive: true },
-          $setOnInsert: { code: unit.code, createdAt: new Date() },
-        },
+        { $set: { name: unit.name, dimension: unit.dimension, isSystem: true, isActive: true },
+          $setOnInsert: { code: unit.code, createdAt: new Date() } },
         { upsert: true },
       ),
     ));
@@ -84,11 +83,22 @@ export class TenantBootstrapService {
         { upsert: true },
       ),
     ));
+    await Promise.all(systemRoleDefinitions.map(role =>
+      roles.updateOne(
+        { code: role.code },
+        { $set: { name: role.name, description: role.description, permissions: [...role.permissions], isSystem: true, isActive: true },
+          $setOnInsert: { code: role.code, createdAt: new Date() } },
+        { upsert: true },
+      ),
+    ));
+
+    const storeCode = businessCode && /^[A-Z]{3}$/.test(businessCode)
+      ? businessCode : this.defaultStoreCode(businessName);
     await settings.updateOne(
       { _id: 'default' },
       { $setOnInsert: {
         businessName,
-        storeCode: this.defaultStoreCode(businessName),
+        storeCode,
         currencyCode: this.config.get<string>('BUSINESS_DEFAULT_CURRENCY', 'IRR'),
         currencyScale: 1,
         taxRateBps: 0,
@@ -103,7 +113,7 @@ export class TenantBootstrapService {
     );
     await settings.updateOne(
       { _id: 'default', $or: [{ storeCode: { $exists: false } }, { storeCode: '' }] },
-      { $set: { storeCode: this.defaultStoreCode(businessName), updatedAt: new Date() } },
+      { $set: { storeCode, updatedAt: new Date() } },
     );
   }
 
