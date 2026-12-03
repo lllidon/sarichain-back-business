@@ -38,6 +38,12 @@ export class InventoryController {
     return this.inventory.archiveWarehouse(request, id);
   }
 
+  @Post('inventory/marketplace-sync/ensure')
+  @RequirePermissions('inventory.read')
+  ensureMarketplaceSync(@Req() request: TenantRequest) {
+    return this.inventory.ensureMarketplaceSync(request);
+  }
+
   @Get('inventory/balances')
   @RequirePermissions('inventory.read')
   balances(@Req() request: TenantRequest, @Query('warehouseId') warehouseId?: string, @Query('productId') productId?: string) {
