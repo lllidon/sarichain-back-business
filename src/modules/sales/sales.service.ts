@@ -303,7 +303,7 @@ export class SalesService {
     for (const item of invoice.items) {
       const movement = await this.inventory.postMovement(request, {
         productId: String(item.productId),
-        warehouseId: String(invoice.warehouseId),
+        warehouseId: String(item.warehouseId ?? invoice.warehouseId),
         type: 'sale',
         quantityDeltaBase: -Number(item.baseQuantity),
         unitCostMinor: 0,
