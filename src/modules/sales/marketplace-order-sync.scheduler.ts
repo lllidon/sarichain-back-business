@@ -73,7 +73,7 @@ export class MarketplaceOrderSyncScheduler implements OnModuleInit, OnModuleDest
         orderNumber: String(order?.orderNumber ?? order?.orderId ?? 'unknown'),
         stage,
         status,
-        ...(error && { error: (error instanceof Error ? error.message : String(error)).slice(0, 1000) }),
+        ...(error ? { error: (error instanceof Error ? error.message : String(error)).slice(0, 1000) } : {}),
         ...(details && { details }),
         occurredAt: new Date(),
       });
