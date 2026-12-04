@@ -535,6 +535,9 @@ export class SalesService {
         'marketplaceSource.commissionAmountMinor': commissionAmountMinor,
         'marketplaceSource.payoutAmountMinor': payoutAmountMinor,
         'marketplaceSource.exchangeRateTomanPerKarsha': exchangeRateTomanPerKarsha,
+        'marketplaceSource.exchangeRateSnapshots': Array.isArray(settlement.exchangeRateSnapshots) ? settlement.exchangeRateSnapshots : [exchangeRateTomanPerKarsha],
+        'marketplaceSource.karshaPayoutMinor': Number(settlement.karshaPayoutMinor ?? 0),
+        'marketplaceSource.categoryCommissions': Array.isArray(settlement.categories) ? settlement.categories : invoice.marketplaceSource?.categoryCommissions ?? [],
         'marketplaceSource.settlementJournalNumber': String(journal.journalNumber ?? journal._id),
         'marketplaceSource.deliveredAt': settlement.deliveredAt ? new Date(settlement.deliveredAt) : now,
         'marketplaceSource.settledAt': now,
@@ -647,6 +650,9 @@ export class SalesService {
         commissionRateBps,
         commissionMinor,
         exchangeRateTomanPerKarsha,
+        commissionCategoryId: line.commissionCategoryId ? String(line.commissionCategoryId) : undefined,
+        commissionCategoryName: String(line.commissionCategoryName || 'دسته‌بندی نامشخص'),
+        commissionPolicyVersion: Number(line.commissionPolicyVersion ?? 0),
       });
     }
 
@@ -697,7 +703,27 @@ export class SalesService {
       number = prefix + String(sequence).padStart(6, '0');
     }
     const subtotalMinor = normalizedItems.reduce((sum: number, item: any) => sum + Number(item.grossMinor), 0);
-    if (!Number.isSafeInteger(subtotalMinor) || subtotalMinor <= 0) {
+    const categoryCommissionMap = new Map<string, {
+      categoryId: string | null; categoryName: string; rateBps: number; policyVersion: number;
+      grossAmountMinor: number; commissionAmountMinor: number;
+    }>();
+    for (const item of normalizedItems) {
+      const key = [item.commissionCategoryId ?? 'uncategorized', item.commissionRateBps, item.commissionPolicyVersion].join(':');
+      const current = categoryCommissionMap.get(key) ?? {
+        categoryId: item.commissionCategoryId ?? null,
+        categoryName: item.commissionCategoryName ?? 'دسته‌بندی نامشخص',
+        rateBps: item.commissionRateBps,
+        policyVersion: item.commissionPolicyVersion,
+        grossAmountMinor: 0,
+        commissionAmountMinor: 0,
+      };
+      current.grossAmountMinor += item.totalMinor;
+      current.commissionAmountMinor += item.commissionMinor;
+      categoryCommissionMap.set(key, current);
+    }
+    const categoryCommissions = [...categoryCommissionMap.values()];
+    if (!Number.isSafeInteger(subtotalMinor) || subtotalMinor <= 0 ||
+        !Number.isSafeInteger(commissionTotalMinor) || commissionTotalMinor < 0 || commissionTotalMinor > subtotalMinor) {
       throw new BadRequestException('جمع مبلغ سفارش بازارگاه معتبر نیست.');
     }
 
@@ -723,6 +749,8 @@ export class SalesService {
         commissionAmountMinor: commissionTotalMinor,
         payoutAmountMinor: subtotalMinor - commissionTotalMinor,
         exchangeRateTomanPerKarsha: [...exchangeRates][0],
+        exchangeRateSnapshots: [...exchangeRates].sort((a, b) => a - b),
+        categoryCommissions,
       },
       customerId: marketplaceCustomer._id,
       customerSnapshot: { displayName: marketplaceCustomer.displayName },
