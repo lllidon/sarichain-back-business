@@ -219,6 +219,86 @@ export class CoreIntegrationService {
     return payload;
   }
 
+  async listBusinessMarketplaceOrders(businessId: string): Promise<any[]> {
+    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '')) throw new BadRequestException('شناسه کسب‌وکار برای دریافت سفارش‌ها معتبر نیست.');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
+    if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به سفارش‌های بازارگاه دهات پیکربندی نشده است.');
+    let response: Response;
+    try {
+      response = await fetch(baseUrl + '/internal/business-orders/' + encodeURIComponent(businessId) + '?limit=100', {
+        headers: { 'x-internal-service-token': serviceToken },
+        signal: AbortSignal.timeout(12_000),
+      });
+    } catch {
+      throw new ServiceUnavailableException('دریافت سفارش‌های بازارگاه دهات ناموفق بود.');
+    }
+    if (!response.ok) {
+      const message = 'دریافت سفارش‌های بازارگاه دهات ناموفق بود.';
+      if (response.status === 400) throw new BadRequestException(message);
+      if (response.status === 401) throw new UnauthorizedException(message);
+      if (response.status === 403) throw new ForbiddenException(message);
+      if (response.status === 404) throw new NotFoundException(message);
+      if (response.status === 409) throw new ConflictException(message);
+      throw new ServiceUnavailableException(message);
+    }
+    let payload: { items?: any[] };
+    try { payload = await response.json() as { items?: any[] }; }
+    catch { throw new ServiceUnavailableException('پاسخ سفارش‌های بازارگاه دهات معتبر نیست.'); }
+    if (!Array.isArray(payload.items)) throw new ServiceUnavailableException('ساختار سفارش‌های بازارگاه دهات معتبر نیست.');
+    return payload.items;
+  }
+
+  async reserveBusinessMarketplaceOrder(businessId: string, orderId: string) {
+    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-f\\d]{64}$/i.test(orderId ?? '')) {
+      throw new BadRequestException('شناسه کسب‌وکار یا سفارش برای رزرو موجودی معتبر نیست.');
+    }
+    return this.postBusinessOrderAction(
+      '/internal/business-orders/' + encodeURIComponent(businessId) + '/' + encodeURIComponent(orderId) + '/reserve',
+      {},
+      'رزرو موجودی سفارش در دهات ناموفق بود.',
+    );
+  }
+
+  async acknowledgeBusinessMarketplaceOrder(businessId: string, orderId: string, externalDocumentId: string) {
+    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-f\\d]{64}$/i.test(orderId ?? '') ||
+        !externalDocumentId?.trim() || externalDocumentId.length > 120) {
+      throw new BadRequestException('اطلاعات تأیید فاکتور سفارش بازارگاه معتبر نیست.');
+    }
+    return this.postBusinessOrderAction(
+      '/internal/business-orders/' + encodeURIComponent(businessId) + '/' + encodeURIComponent(orderId) + '/ack',
+      { externalDocumentId },
+      'تأیید ثبت فاکتور کسب‌وکار در دهات ناموفق بود.',
+    );
+  }
+
+  private async postBusinessOrderAction(path: string, body: Record<string, unknown>, fallbackMessage: string) {
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
+    if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به سفارش‌های بازارگاه دهات پیکربندی نشده است.');
+    let response: Response;
+    try {
+      response = await fetch(baseUrl + path, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-internal-service-token': serviceToken },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(12_000),
+      });
+    } catch {
+      throw new ServiceUnavailableException(fallbackMessage);
+    }
+    let payload: any = {};
+    try { payload = await response.json(); } catch { payload = {}; }
+    const message = typeof payload.message === 'string' ? payload.message : fallbackMessage;
+    if (response.status === 400) throw new BadRequestException(message);
+    if (response.status === 401) throw new UnauthorizedException(message);
+    if (response.status === 403) throw new ForbiddenException(message);
+    if (response.status === 404) throw new NotFoundException(message);
+    if (response.status === 409) throw new ConflictException(message);
+    if (!response.ok) throw new ServiceUnavailableException(message);
+    return payload;
+  }
+
   private async requestCatalog(collection: CoreCatalogCollection, id?: string, query?: { page: number; limit: number; search?: string }) {
     const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
