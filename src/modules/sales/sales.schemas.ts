@@ -40,6 +40,7 @@ CartSchema.index({ customerId: 1, status: 1 }, { unique: true, partialFilterExpr
 
 const InvoiceItemSchema = new Schema({
   productId: { type: Schema.Types.ObjectId, required: true },
+  warehouseId: { type: Schema.Types.ObjectId },
   name: { type: String, required: true },
   sku: { type: String, required: true },
   imageUrl: { type: String },
@@ -59,6 +60,21 @@ const InvoiceItemSchema = new Schema({
   currencyCode: { type: String, required: true },
 }, { _id: true, strict: 'throw' });
 
+const MarketplaceInvoiceSourceSchema = new Schema({
+  provider: { type: String, enum: ['dehaat'], required: true },
+  orderId: { type: String, required: true, maxlength: 80 },
+  orderNumber: { type: String, required: true, maxlength: 80 },
+  businessId: { type: String, required: true, maxlength: 40 },
+  buyerMemberId: { type: String, maxlength: 40 },
+  buyerName: { type: String, maxlength: 180 },
+  buyerPhone: { type: String, maxlength: 24 },
+  buyerCity: { type: String, maxlength: 100 },
+  buyerProvince: { type: String, maxlength: 100 },
+  paymentMethod: { type: String, enum: ['karsha'], default: 'karsha' },
+  paymentStatus: { type: String, enum: ['held', 'settled', 'refunded'], default: 'held' },
+  settlementStatus: { type: String, enum: ['pending', 'settled', 'refunded'], default: 'pending' },
+}, { _id: false, strict: 'throw' });
+
 const InvoicePaymentSchema = new Schema({
   idempotencyKey: { type: String, required: true, maxlength: 180 },
   amountMinor: { type: Number, required: true, min: 1 },
@@ -72,6 +88,7 @@ export const InvoiceSchema = new Schema({
   number: { type: String, required: true, unique: true },
   idempotencyKey: { type: String, sparse: true, unique: true },
   sourceCartId: { type: Schema.Types.ObjectId, sparse: true, unique: true },
+  marketplaceSource: { type: MarketplaceInvoiceSourceSchema },
   customerId: { type: Schema.Types.ObjectId, required: true, index: true },
   customerSnapshot: {
     displayName: { type: String, required: true },
@@ -103,3 +120,4 @@ export const InvoiceSchema = new Schema({
 }, { collection: 'invoices', timestamps: true, strict: 'throw', optimisticConcurrency: true });
 InvoiceSchema.index({ status: 1, createdAt: -1 });
 InvoiceSchema.index({ customerId: 1, createdAt: -1 });
+InvoiceSchema.index({ 'marketplaceSource.orderId': 1 }, { unique: true, sparse: true });
