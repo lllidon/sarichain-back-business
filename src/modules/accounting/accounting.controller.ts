@@ -13,6 +13,12 @@ import { AccountingService } from './accounting.service';
 export class AccountingController {
   constructor(private readonly accounting: AccountingService) {}
 
+  @Get('financial-summary')
+  @RequirePermissions('accounting.read')
+  financialSummary(@Req() request: TenantRequest) {
+    return this.accounting.financialSummary(request);
+  }
+
   @Get('accounts')
   @RequirePermissions('accounting.read')
   accounts(@Req() request: TenantRequest) {
