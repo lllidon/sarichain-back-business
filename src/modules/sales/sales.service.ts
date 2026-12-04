@@ -208,98 +208,65 @@ export class SalesService {
     }
     const yearCode = this.persianYearCode(new Date());
     const prefix = storeCode + yearCode;
-    const latest = await invoices.findOne({ number: new RegExp('^' + prefix + '[0-9]{6}$') })
-      .sort({ number: -1 }).lean().exec();
+    const latest = await invoices.findOne({ number: new RegExp('^' + prefix + '\\d{6}$') }).sort({ number: -1 }).lean().exec();
     const initialSequence = Number(String(latest?.number ?? '').slice(prefix.length)) || 0;
     const sequence = await this.nextSequence(request, 'invoice:' + prefix, initialSequence);
     if (sequence > 999999) throw new BadRequestException('ظرفیت شمارنده شش‌رقمی فاکتور برای سال جاری تکمیل شده است.');
     const number = prefix + String(sequence).padStart(6, '0');
-    const subtotalMinor = normalizedItems.reduce((sum: number, item: any) => sum + Number(item.grossMinor), 0);
-    if (!Number.isSafeInteger(subtotalMinor) || subtotalMinor <= 0) {
-      throw new BadRequestException('جمع مبلغ سفارش بازارگاه معتبر نیست.');
-    }
-
-    const invoiceData = {
-      number,
-      idempotencyKey: 'dehaat-order:' + orderId,
-      marketplaceSource: {
-        provider: 'dehaat',
-        orderId,
-        orderNumber: String(order.orderNumber ?? orderId),
-        businessId,
-        buyerMemberId: String(order.customer?.memberId ?? ''),
-        buyerName: String(order.customer?.name ?? 'مشتری دهات'),
-        ...(order.customer?.phone && { buyerPhone: String(order.customer.phone) }),
-        ...(order.customer?.city && { buyerCity: String(order.customer.city) }),
-        ...(order.customer?.province && { buyerProvince: String(order.customer.province) }),
-        paymentMethod: 'karsha',
-        paymentStatus: 'held',
-        settlementStatus: 'pending',
-      },
-      customerId: marketplaceCustomer._id,
-      customerSnapshot: { displayName: marketplaceCustomer.displayName },
-      warehouseId: normalizedItems[0].warehouseId,
-      status: 'draft',
-      items: normalizedItems,
-      subtotalMinor,
-      discountMinor: 0,
-      taxMinor: 0,
-      taxRateBps: 0,
-      totalMinor: subtotalMinor,
-      paidMinor: 0,
-      dueMinor: subtotalMinor,
-      currencyCode: 'IRR',
-      createdBy: 'dehaat-marketplace',
-      notes: 'سفارش بازارگاه دهات ' + String(order.orderNumber ?? orderId) +
-        '؛ پرداخت مشتری در حساب واسط دهات نگهداری می‌شود.',
-    };
-
-    if (existing) {
-      existing.set(invoiceData);
-      await existing.save();
-      return existing;
-    }
     try {
-      return await invoices.create(invoiceData);
+      const invoice = await invoices.create({
+        number,
+        idempotencyKey,
+        sourceCartId: cart._id,
+        customerId: cart.customerId,
+        customerSnapshot: {
+          displayName: customer.displayName,
+          phone: customer.phone ?? customer.mobile,
+          email: customer.email,
+          address: customer.address,
+          nationalId: customer.nationalId,
+          economicCode: customer.economicCode,
+        },
+        warehouseId: cart.warehouseId,
+        status: 'draft',
+        items: cart.items.map((item: any) => item.toObject ? item.toObject() : item),
+        subtotalMinor: cart.subtotalMinor,
+        discountMinor: cart.discountMinor,
+        taxMinor: cart.taxMinor,
+        taxRateBps: Number(cart.taxRateBps ?? cart.items?.[0]?.taxRateBps ?? 0),
+        totalMinor: cart.totalMinor,
+        paidMinor: 0,
+        dueMinor: cart.totalMinor,
+        currencyCode: cart.currencyCode,
+        createdBy: request.actor.id,
+      });
+      cart.status = 'converted';
+      cart.convertedAt = new Date();
+      cart.invoiceId = invoice._id;
+      await cart.save();
+      return invoice;
     } catch (error) {
-      if (!this.isDuplicateKey(error)) throw error;
-      const duplicate = await invoices.findOne({ 'marketplaceSource.orderId': orderId }).exec();
-      if (duplicate) return duplicate;
-      throw new ConflictException('ثبت فاکتور سفارش بازارگاه هم‌زمان انجام شده است.');
+      if (this.isDuplicateKey(error)) {
+        const duplicate = await invoices.findOne({ $or: [{ sourceCartId: cart._id }, { idempotencyKey }] }).lean().exec();
+        if (duplicate) return duplicate;
+        throw new ConflictException('تبدیل سبد خرید هم‌زمان انجام شده است.');
+      }
+      throw error;
     }
   }
 
-  async issueMarketplaceOrderInvoice(request: TenantRequest, invoiceId: string) {
-    if (!isObjectIdOrHexString(invoiceId)) throw new NotFoundException('فاکتور سفارش بازارگاه پیدا نشد.');
-    const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
-    const invoice = await invoices.findById(invoiceId).exec();
-    if (!invoice || invoice.marketplaceSource?.provider !== 'dehaat') {
-      throw new NotFoundException('فاکتور متعلق به سفارش بازارگاه دهات پیدا نشد.');
-    }
-    if (invoice.status === 'void') throw new ConflictException('فاکتور باطل‌شده قابل صدور نیست.');
-    if (invoice.status === 'draft' || invoice.status === 'issuing') {
-      return this.issueInvoice(request, invoiceId);
-    }
-    return invoice.toObject ? invoice.toObject() : invoice;
-  }
 
-  async listInvoices(request: TenantRequest, page = 1, limit = 25, status?: string, search?: string) {
-    const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
-    const invoice = await invoices.findById(invoiceId).exec();
-    if (!invoice || invoice.marketplaceSource?.provider !== 'dehaat') {
-      throw new NotFoundException('فاکتور متعلق به سفارش بازارگاه دهات پیدا نشد.');
+  async prepareMarketplaceOrder(request: TenantRequest, order: any) {
+    const businessId = String(request.tenant.businessId);
+    const orderId = String(order?.orderId ?? '');
+    if (!/^[a-f0-9]{64}$/i.test(orderId) || String(order?.businessId ?? '') !== businessId ||
+        !Array.isArray(order?.items) || !order.items.length || order.items.length > 50) {
+      throw new BadRequestException('ساختار سفارش بازارگاه دهات یا شناسه کسب‌وکار معتبر نیست.');
     }
-    if (invoice.status === 'void') throw new ConflictException('فاکتور باطل‌شده قابل صدور نیست.');
-    if (invoice.status === 'draft' || invoice.status === 'issuing') {
-      return this.issueInvoice(request, invoiceId);
-    }
-    return invoice.toObject ? invoice.toObject() : invoice;
-  }
 
-  async listInvoices(request: TenantRequest, page = 1, limit = 25, status?: string, search?: string) {
     const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
     await invoices.init();
-    let existing = await invoices.findOne({ 'marketplaceSource.orderId': orderId }).exec();
+    const existing = await invoices.findOne({ 'marketplaceSource.orderId': orderId }).exec();
     if (existing) {
       if (String(existing.marketplaceSource?.businessId ?? '') !== businessId ||
           existing.marketplaceSource?.provider !== 'dehaat') {
@@ -411,7 +378,7 @@ export class SalesService {
     const storeCode = /^[A-Z0-9]{2,6}$/.test(configuredStoreCode) ? configuredStoreCode : 'DHT';
     const yearCode = this.persianYearCode(new Date());
     const prefix = storeCode + yearCode;
-    const latest = await invoices.findOne({ number: new RegExp('^' + prefix + '\\d{6}
+    const latest = await invoices.findOne({ number: new RegExp('^' + prefix + '[0-9]{6}
     const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(100, Math.max(1, limit));
@@ -620,7 +587,7 @@ export class SalesService {
     const sequence = await this.nextSequence(request, 'invoice:' + prefix, initialSequence);
     if (sequence > 999999) throw new BadRequestException('ظرفیت شمارنده شش‌رقمی فاکتور برای سال جاری تکمیل شده است.');
     const number = prefix + String(sequence).padStart(6, '0');
-    const subtotalMinor = normalizedItems.reduce((sum, item) => sum + Number(item.grossMinor), 0);
+    const subtotalMinor = normalizedItems.reduce((sum: number, item: any) => sum + Number(item.grossMinor), 0);
     if (!Number.isSafeInteger(subtotalMinor) || subtotalMinor <= 0) {
       throw new BadRequestException('جمع مبلغ سفارش بازارگاه معتبر نیست.');
     }
