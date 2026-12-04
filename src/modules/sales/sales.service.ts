@@ -396,7 +396,7 @@ export class SalesService {
     if (updated && status !== 'pending' && updated.status !== 'draft' && order.businessSyncStatus !== 'synced') {
       await this.core.reserveBusinessMarketplaceOrder(String(request.tenant.businessId), orderId);
       await this.core.acknowledgeBusinessMarketplaceOrder(
-        String(request.tenant.businessId), orderId, String(updated._id),
+        String(request.tenant.businessId), orderId, String(updated.number ?? updated._id),
       );
       await this.recordMarketplaceOrderEvent(
         request, orderId, String(updated.marketplaceSource?.orderNumber ?? orderId),
