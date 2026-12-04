@@ -60,6 +60,20 @@ export class SalesController {
     return this.sales.marketplaceOrderDiagnostics(request, value);
   }
 
+  @Patch('marketplace-orders/:orderId/fulfillment')
+  @RequirePermissions('invoices.issue')
+  updateMarketplaceFulfillment(
+    @Req() request: TenantRequest,
+    @Param('orderId') orderId: string,
+    @Body() input: { status?: 'accepted' | 'preparing' | 'ready' },
+  ) {
+    const status = input?.status;
+    if (!['accepted', 'preparing', 'ready'].includes(String(status))) {
+      throw new BadRequestException('مرحله پردازش سفارش معتبر نیست.');
+    }
+    return this.sales.updateMarketplaceFulfillment(request, orderId, status!);
+  }
+
   @Get('invoices')
   @RequirePermissions('invoices.read')
   invoices(@Req() request: TenantRequest, @Query('page') page?: string, @Query('limit') limit?: string, @Query('status') status?: string, @Query('search') search?: string) {
