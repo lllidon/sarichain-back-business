@@ -27,6 +27,7 @@ const defaultProductAttributes = [
 
 const defaultAccounts = [
   { code: '1100', name: 'صندوق و بانک', type: 'asset' },
+  { code: '1110', name: 'کیف پول ریالی دهات', type: 'asset' },
   { code: '1200', name: 'حساب‌های دریافتنی', type: 'asset' },
   { code: '1300', name: 'موجودی کالا', type: 'asset' },
   { code: '2100', name: 'مالیات پرداختنی', type: 'liability' },
@@ -35,6 +36,7 @@ const defaultAccounts = [
   { code: '4100', name: 'فروش کالا', type: 'income' },
   { code: '5100', name: 'بهای تمام‌شده کالای فروش‌رفته', type: 'expense' },
   { code: '5200', name: 'تخفیفات فروش', type: 'expense' },
+  { code: '5300', name: 'هزینه پورسانت بازارگاه دهات', type: 'expense' },
 ];
 
 @Injectable()
