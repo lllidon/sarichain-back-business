@@ -249,6 +249,27 @@ export class CoreIntegrationService {
     return payload.items;
   }
 
+  async listPendingBusinessMarketplaceSettlements(businessId: string): Promise<any[]> {
+    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '')) throw new BadRequestException('شناسه کسب‌وکار برای دریافت تسویه‌ها معتبر نیست.');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
+    if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به تسویه‌های بازارگاه دهات پیکربندی نشده است.');
+    let response: Response;
+    try {
+      response = await fetch(baseUrl + '/internal/business-orders/' + encodeURIComponent(businessId) + '/settlements/pending?limit=100', {
+        headers: { 'x-internal-service-token': serviceToken },
+        signal: AbortSignal.timeout(12_000),
+      });
+    } catch { throw new ServiceUnavailableException('دریافت تسویه‌های بازارگاه دهات ناموفق بود.'); }
+    let payload: any = {};
+    try { payload = await response.json(); } catch { payload = {}; }
+    if (!response.ok) throw new ServiceUnavailableException(
+      typeof payload.message === 'string' ? payload.message : 'دریافت تسویه‌های بازارگاه دهات ناموفق بود.',
+    );
+    if (!Array.isArray(payload.items)) throw new ServiceUnavailableException('ساختار تسویه‌های بازارگاه دهات معتبر نیست.');
+    return payload.items;
+  }
+
   async diagnoseBusinessMarketplaceOrder(businessId: string, orderNumber: string) {
     if (!/^[a-f\d]{24}$/i.test(businessId ?? '') || !/^[a-zA-Z0-9-]{1,80}$/.test(orderNumber ?? '')) {
       throw new BadRequestException('شناسه کسب‌وکار یا شماره سفارش برای ردیابی معتبر نیست.');
@@ -287,6 +308,50 @@ export class CoreIntegrationService {
       '/internal/business-orders/' + encodeURIComponent(businessId) + '/' + encodeURIComponent(orderId) + '/reserve',
       {},
       'رزرو موجودی سفارش در دهات ناموفق بود.',
+    );
+  }
+
+  async updateBusinessMarketplaceOrderFulfillment(businessId: string, orderId: string, status: 'accepted' | 'preparing' | 'ready') {
+    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-f\\d]{64}$/i.test(orderId ?? '') ||
+        !['accepted', 'preparing', 'ready'].includes(status)) {
+      throw new BadRequestException('شناسه یا مرحله پردازش سفارش بازارگاه معتبر نیست.');
+    }
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
+    if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به پردازش سفارش‌های دهات پیکربندی نشده است.');
+    let response: Response;
+    try {
+      response = await fetch(baseUrl + '/internal/business-orders/' + encodeURIComponent(businessId) + '/' + encodeURIComponent(orderId) + '/fulfillment', {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json', 'x-internal-service-token': serviceToken },
+        body: JSON.stringify({ status }),
+        signal: AbortSignal.timeout(12_000),
+      });
+    } catch { throw new ServiceUnavailableException('به‌روزرسانی مرحله سفارش در دهات ناموفق بود.'); }
+    let payload: any = {};
+    try { payload = await response.json(); } catch { payload = {}; }
+    const message = typeof payload.message === 'string' ? payload.message : 'به‌روزرسانی مرحله سفارش در دهات ناموفق بود.';
+    if (response.status === 400) throw new BadRequestException(message);
+    if (response.status === 401) throw new UnauthorizedException(message);
+    if (response.status === 403) throw new ForbiddenException(message);
+    if (response.status === 404) throw new NotFoundException(message);
+    if (response.status === 409) throw new ConflictException(message);
+    if (!response.ok) throw new ServiceUnavailableException(message);
+    return payload;
+  }
+
+  async acknowledgeBusinessMarketplaceSettlement(
+    businessId: string, orderId: string, externalDocumentId: string, walletTransactionId: string,
+  ) {
+    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-f\\d]{64}$/i.test(orderId ?? '') ||
+        !externalDocumentId?.trim() || externalDocumentId.length > 120 ||
+        !walletTransactionId?.trim() || walletTransactionId.length > 180) {
+      throw new BadRequestException('اطلاعات تأیید تسویه کسب‌وکار معتبر نیست.');
+    }
+    return this.postBusinessOrderAction(
+      '/internal/business-orders/' + encodeURIComponent(businessId) + '/' + encodeURIComponent(orderId) + '/settlements/ack',
+      { externalDocumentId, walletTransactionId },
+      'تأیید تسویه ریالی کسب‌وکار در دهات ناموفق بود.',
     );
   }
 
