@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { TenantRequest } from '../../common/tenant-request';
 import { RequirePermissions } from '../auth/access';
@@ -48,6 +48,16 @@ export class SalesController {
   @RequirePermissions('invoices.create')
   convertCart(@Req() request: TenantRequest, @Param('id') id: string, @Headers('idempotency-key') key?: string) {
     return this.sales.convertCart(request, id, key ?? '');
+  }
+
+  @Get('marketplace-orders/diagnostics')
+  @RequirePermissions('invoices.read')
+  marketplaceOrderDiagnostics(@Req() request: TenantRequest, @Query('orderNumber') orderNumber?: string) {
+    const value = orderNumber?.trim();
+    if (value && !/^[a-zA-Z0-9-]{1,80}$/.test(value)) {
+      throw new BadRequestException('شماره سفارش برای ردیابی معتبر نیست.');
+    }
+    return this.sales.marketplaceOrderDiagnostics(request, value);
   }
 
   @Get('invoices')
