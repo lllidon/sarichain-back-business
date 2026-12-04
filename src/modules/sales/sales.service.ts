@@ -214,7 +214,7 @@ export class SalesService {
     const sequence = await this.nextSequence(request, 'invoice:' + prefix, initialSequence);
     if (sequence > 999999) throw new BadRequestException('ظرفیت شمارنده شش‌رقمی فاکتور برای سال جاری تکمیل شده است.');
     const number = prefix + String(sequence).padStart(6, '0');
-    const subtotalMinor = normalizedItems.reduce((sum, item) => sum + Number(item.grossMinor), 0);
+    const subtotalMinor = normalizedItems.reduce((sum: number, item: any) => sum + Number(item.grossMinor), 0);
     if (!Number.isSafeInteger(subtotalMinor) || subtotalMinor <= 0) {
       throw new BadRequestException('جمع مبلغ سفارش بازارگاه معتبر نیست.');
     }
@@ -271,6 +271,19 @@ export class SalesService {
 
   async issueMarketplaceOrderInvoice(request: TenantRequest, invoiceId: string) {
     if (!isObjectIdOrHexString(invoiceId)) throw new NotFoundException('فاکتور سفارش بازارگاه پیدا نشد.');
+    const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
+    const invoice = await invoices.findById(invoiceId).exec();
+    if (!invoice || invoice.marketplaceSource?.provider !== 'dehaat') {
+      throw new NotFoundException('فاکتور متعلق به سفارش بازارگاه دهات پیدا نشد.');
+    }
+    if (invoice.status === 'void') throw new ConflictException('فاکتور باطل‌شده قابل صدور نیست.');
+    if (invoice.status === 'draft' || invoice.status === 'issuing') {
+      return this.issueInvoice(request, invoiceId);
+    }
+    return invoice.toObject ? invoice.toObject() : invoice;
+  }
+
+  async listInvoices(request: TenantRequest, page = 1, limit = 25, status?: string, search?: string) {
     const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
     const invoice = await invoices.findById(invoiceId).exec();
     if (!invoice || invoice.marketplaceSource?.provider !== 'dehaat') {
