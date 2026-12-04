@@ -394,8 +394,8 @@ export class SalesService {
 
     if (target === 'accepted') {
       await this.core.reserveBusinessMarketplaceOrder(businessId, orderId);
-      await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, 'accepted');
       const issued = await this.issueMarketplaceOrderInvoice(request, String(invoice._id));
+      await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, 'accepted');
       await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued._id));
     } else {
       await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, target);
