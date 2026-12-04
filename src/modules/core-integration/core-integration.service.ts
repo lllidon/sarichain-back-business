@@ -250,8 +250,8 @@ export class CoreIntegrationService {
   }
 
   async listPendingBusinessMarketplaceSettlements(businessId: string): Promise<any[]> {
-    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '')) throw new BadRequestException('شناسه کسب‌وکار برای دریافت تسویه‌ها معتبر نیست.');
-    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    if (!/^[a-f\d]{24}$/i.test(businessId ?? '')) throw new BadRequestException('شناسه کسب‌وکار برای دریافت تسویه‌ها معتبر نیست.');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
     if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به تسویه‌های بازارگاه دهات پیکربندی نشده است.');
     let response: Response;
@@ -312,11 +312,11 @@ export class CoreIntegrationService {
   }
 
   async updateBusinessMarketplaceOrderFulfillment(businessId: string, orderId: string, status: 'accepted' | 'preparing' | 'ready') {
-    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-f\\d]{64}$/i.test(orderId ?? '') ||
+    if (!/^[a-f\d]{24}$/i.test(businessId ?? '') || !/^[a-f\d]{64}$/i.test(orderId ?? '') ||
         !['accepted', 'preparing', 'ready'].includes(status)) {
       throw new BadRequestException('شناسه یا مرحله پردازش سفارش بازارگاه معتبر نیست.');
     }
-    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
     if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به پردازش سفارش‌های دهات پیکربندی نشده است.');
     let response: Response;
@@ -343,7 +343,7 @@ export class CoreIntegrationService {
   async acknowledgeBusinessMarketplaceSettlement(
     businessId: string, orderId: string, externalDocumentId: string, walletTransactionId: string,
   ) {
-    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-f\\d]{64}$/i.test(orderId ?? '') ||
+    if (!/^[a-f\d]{24}$/i.test(businessId ?? '') || !/^[a-f\d]{64}$/i.test(orderId ?? '') ||
         !externalDocumentId?.trim() || externalDocumentId.length > 120 ||
         !walletTransactionId?.trim() || walletTransactionId.length > 180) {
       throw new BadRequestException('اطلاعات تأیید تسویه کسب‌وکار معتبر نیست.');
