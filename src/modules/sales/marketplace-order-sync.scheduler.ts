@@ -126,42 +126,69 @@ export class MarketplaceOrderSyncScheduler implements OnModuleInit, OnModuleDest
             for (const order of orders) {
               let stage = 'invoice.prepare';
               try {
-                const draft = await this.sales.prepareMarketplaceOrder(request, order);
-                await this.recordOrderEvent(request, order, 'invoice.prepared', 'succeeded', undefined, {
-                  invoiceId: String(draft._id),
-                  invoiceNumber: String(draft.number ?? ''),
-                  invoiceStatus: String(draft.status ?? ''),
-                });
-
-                stage = 'inventory.reserve';
-                await this.core.reserveBusinessMarketplaceOrder(tenant.businessId, String(order.orderId));
-                await this.recordOrderEvent(request, order, 'inventory.reserved', 'succeeded');
-
-                stage = 'invoice.issue';
-                const invoice = await this.sales.issueMarketplaceOrderInvoice(request, String(draft._id));
-                await this.recordOrderEvent(request, order, 'invoice.issued', 'succeeded', undefined, {
-                  invoiceId: String(invoice._id),
-                  invoiceNumber: String(invoice.number ?? ''),
-                  invoiceStatus: String(invoice.status ?? ''),
-                });
-
-                stage = 'order.acknowledge';
-                await this.core.acknowledgeBusinessMarketplaceOrder(
-                  tenant.businessId,
-                  String(order.orderId),
-                  String(invoice._id),
-                );
-                await this.recordOrderEvent(request, order, 'order.acknowledged', 'succeeded', undefined, {
-                  invoiceNumber: String(invoice.number ?? ''),
-                });
+                const orderId = String(order.orderId);
+                const existing = await this.sales.findMarketplaceOrderInvoice(request, orderId);
+                let invoice = existing;
+                if (!existing) {
+                  invoice = await this.sales.prepareMarketplaceOrder(request, order);
+                  tenantProcessed += 1;
+                  await this.recordOrderEvent(request, order, 'invoice.prepared', 'succeeded', undefined, {
+                    invoiceId: String(invoice._id),
+                    invoiceNumber: String(invoice.number ?? ''),
+                    invoiceStatus: String(invoice.status ?? ''),
+                    fulfillmentStatus: String(invoice.marketplaceSource?.fulfillmentStatus ?? 'pending'),
+                  });
+                }
+                stage = 'order.progress.sync';
+                invoice = await this.sales.syncMarketplaceOrderProgress(request, order) ?? invoice;
+                if (invoice?.status !== 'draft' && existing?.status === 'draft') {
+                  await this.recordOrderEvent(request, order, 'invoice.issued', 'succeeded', undefined, {
+                    invoiceId: String(invoice._id),
+                    invoiceNumber: String(invoice.number ?? ''),
+                    invoiceStatus: String(invoice.status ?? ''),
+                    reason: 'seller_accepted',
+                  });
+                }
                 processed += 1;
-                tenantProcessed += 1;
               } catch (error) {
                 tenantFailed += 1;
                 await this.recordOrderEvent(request, order, stage, 'failed', error);
                 this.logger.warn(
                   'Marketplace order ' + String(order?.orderNumber ?? order?.orderId ?? 'unknown') +
-                  ' could not be imported for business ' + tenant.businessId + ': ' +
+                  ' could not be synchronized for business ' + tenant.businessId + ': ' +
+                  (error instanceof Error ? error.message : 'Unknown error'),
+                );
+              }
+            }
+
+            let tenantSettled = 0;
+            const pendingSettlements = await this.core.listPendingBusinessMarketplaceSettlements(tenant.businessId);
+            for (const settlement of pendingSettlements) {
+              let stage = 'settlement.wallet.credit';
+              try {
+                const result = await this.sales.settleMarketplaceOrder(request, settlement);
+                await this.recordOrderEvent(request, settlement, 'settlement.wallet_credited', 'succeeded', undefined, {
+                  invoiceNumber: String(result.invoice?.number ?? ''),
+                  journalNumber: String(result.journalNumber ?? ''),
+                  grossAmountMinor: Number(settlement.grossAmountMinor),
+                  commissionAmountMinor: Number(settlement.commissionAmountMinor),
+                  payoutAmountMinor: Number(settlement.payoutAmountMinor),
+                });
+                stage = 'settlement.acknowledge';
+                await this.core.acknowledgeBusinessMarketplaceSettlement(
+                  tenant.businessId,
+                  String(settlement.orderId),
+                  String(result.invoice?.number ?? ''),
+                  String(result.journalNumber ?? result.journalId ?? ''),
+                );
+                await this.recordOrderEvent(request, settlement, 'settlement.acknowledged', 'succeeded');
+                tenantSettled += 1;
+              } catch (error) {
+                tenantFailed += 1;
+                await this.recordOrderEvent(request, settlement, stage, 'failed', error);
+                this.logger.warn(
+                  'Marketplace settlement for order ' + String(settlement?.orderNumber ?? settlement?.orderId ?? 'unknown') +
+                  ' could not be posted for business ' + tenant.businessId + ': ' +
                   (error instanceof Error ? error.message : 'Unknown error'),
                 );
               }
@@ -171,6 +198,8 @@ export class MarketplaceOrderSyncScheduler implements OnModuleInit, OnModuleDest
               lastCompletedAt: new Date(),
               lastFetchedCount: orders.length,
               lastImportedCount: tenantProcessed,
+              lastSettledCount: tenantSettled,
+              pendingSettlementCount: pendingSettlements.length - tenantSettled,
               lastFailedCount: tenantFailed,
               lastError: null,
             });
@@ -190,7 +219,7 @@ export class MarketplaceOrderSyncScheduler implements OnModuleInit, OnModuleDest
         }
         afterId = page.nextCursor ?? undefined;
       } while (afterId);
-      if (processed) this.logger.log('Imported and acknowledged ' + processed + ' marketplace order invoice(s).');
+      if (processed) this.logger.log('Synchronized ' + processed + ' active marketplace order(s).');
     } catch (error) {
       this.logger.error(
         'Marketplace order synchronization failed: ' +
