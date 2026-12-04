@@ -333,6 +333,20 @@ export class SalesService {
     };
   }
 
+  private async recordMarketplaceOrderEvent(
+    request: TenantRequest, orderId: string, orderNumber: string, stage: string,
+    status: 'succeeded' | 'failed', details?: Record<string, unknown>, error?: unknown,
+  ) {
+    const db = request.tenantConnection.db;
+    if (!db) return;
+    await db.collection<any>('marketplaceOrderSyncLogs').insertOne({
+      _id: randomUUID(), orderId, orderNumber, stage, status,
+      ...(details && { details }),
+      ...(error && { error: error instanceof Error ? error.message : String(error) }),
+      occurredAt: new Date(), schemaVersion: 1,
+    }).catch(() => undefined);
+  }
+
   async findMarketplaceOrderInvoice(request: TenantRequest, orderId: string) {
     if (!/^[a-f0-9]{64}$/i.test(orderId)) throw new BadRequestException('شناسه سفارش بازارگاه معتبر نیست.');
     const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
@@ -373,6 +387,16 @@ export class SalesService {
       await this.ensureMarketplaceOrderIssued(request, updated);
       updated = await this.findMarketplaceOrderInvoice(request, orderId);
     }
+    if (updated && status !== 'pending' && updated.status !== 'draft' && order.businessSyncStatus !== 'synced') {
+      await this.core.reserveBusinessMarketplaceOrder(String(request.tenant.businessId), orderId);
+      await this.core.acknowledgeBusinessMarketplaceOrder(
+        String(request.tenant.businessId), orderId, String(updated._id),
+      );
+      await this.recordMarketplaceOrderEvent(
+        request, orderId, String(updated.marketplaceSource?.orderNumber ?? orderId),
+        'order.acknowledged', 'succeeded', { recoveredByScheduler: true },
+      );
+    }
     return updated;
   }
 
@@ -392,28 +416,45 @@ export class SalesService {
       throw new ConflictException('ترتیب مراحل سفارش رعایت نشده است؛ ابتدا مرحله قبلی را تکمیل کنید.');
     }
 
-    if (target === 'accepted') {
-      await this.core.reserveBusinessMarketplaceOrder(businessId, orderId);
-      const issued = await this.issueMarketplaceOrderInvoice(request, String(invoice._id));
-      await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, 'accepted');
-      await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued._id));
-    } else {
-      await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, target);
-    }
+    let stage = target === 'accepted' ? 'inventory.reserve' : 'fulfillment.' + target;
+    const orderNumber = String(invoice.marketplaceSource?.orderNumber ?? orderId);
+    try {
+      if (target === 'accepted') {
+        await this.core.reserveBusinessMarketplaceOrder(businessId, orderId);
+        await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'inventory.reserved', 'succeeded');
+        stage = 'invoice.issue';
+        const issued = await this.issueMarketplaceOrderInvoice(request, String(invoice._id));
+        await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'invoice.issued', 'succeeded', {
+          invoiceNumber: String(issued.number ?? ''),
+        });
+        stage = 'fulfillment.accepted';
+        await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, 'accepted');
+        await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'fulfillment.accepted', 'succeeded');
+        stage = 'order.acknowledge';
+        await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued._id));
+        await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'order.acknowledged', 'succeeded');
+      } else {
+        await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, target);
+        await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'fulfillment.' + target, 'succeeded');
+      }
 
-    const now = new Date();
-    const raw = request.tenantConnection.collection('invoices');
-    await raw.updateOne(
-      { _id: invoice._id, 'marketplaceSource.provider': 'dehaat' },
-      { $set: {
-        'marketplaceSource.fulfillmentStatus': target,
-        ...(target === 'accepted' ? { 'marketplaceSource.acceptedAt': now } : {}),
-        ...(target === 'preparing' ? { 'marketplaceSource.preparingAt': now } : {}),
-        ...(target === 'ready' ? { 'marketplaceSource.readyAt': now } : {}),
-        updatedAt: now,
-      } },
-    );
-    return this.findMarketplaceOrderInvoice(request, orderId);
+      const now = new Date();
+      const raw = request.tenantConnection.collection('invoices');
+      await raw.updateOne(
+        { _id: invoice._id, 'marketplaceSource.provider': 'dehaat' },
+        { $set: {
+          'marketplaceSource.fulfillmentStatus': target,
+          ...(target === 'accepted' ? { 'marketplaceSource.acceptedAt': now } : {}),
+          ...(target === 'preparing' ? { 'marketplaceSource.preparingAt': now } : {}),
+          ...(target === 'ready' ? { 'marketplaceSource.readyAt': now } : {}),
+          updatedAt: now,
+        } },
+      );
+      return this.findMarketplaceOrderInvoice(request, orderId);
+    } catch (error) {
+      await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, stage, 'failed', undefined, error);
+      throw error;
+    }
   }
 
   async settleMarketplaceOrder(request: TenantRequest, settlement: any) {
