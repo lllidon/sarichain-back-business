@@ -249,6 +249,36 @@ export class CoreIntegrationService {
     return payload.items;
   }
 
+  async diagnoseBusinessMarketplaceOrder(businessId: string, orderNumber: string) {
+    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-zA-Z0-9-]{1,80}$/.test(orderNumber ?? '')) {
+      throw new BadRequestException('شناسه کسب‌وکار یا شماره سفارش برای ردیابی معتبر نیست.');
+    }
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
+    if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به ردیابی سفارش‌های دهات پیکربندی نشده است.');
+    const url = new URL(baseUrl + '/internal/business-orders/' + encodeURIComponent(businessId) + '/diagnostics');
+    url.searchParams.set('orderNumber', orderNumber);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        headers: { 'x-internal-service-token': serviceToken },
+        signal: AbortSignal.timeout(12_000),
+      });
+    } catch {
+      throw new ServiceUnavailableException('ردیابی سفارش در هسته دهات ناموفق بود.');
+    }
+    let payload: any = {};
+    try { payload = await response.json(); } catch { payload = {}; }
+    const message = typeof payload.message === 'string' ? payload.message : 'ردیابی سفارش در هسته دهات ناموفق بود.';
+    if (response.status === 400) throw new BadRequestException(message);
+    if (response.status === 401) throw new UnauthorizedException(message);
+    if (response.status === 403) throw new ForbiddenException(message);
+    if (response.status === 404) throw new NotFoundException(message);
+    if (response.status === 409) throw new ConflictException(message);
+    if (!response.ok) throw new ServiceUnavailableException(message);
+    return payload;
+  }
+
   async reserveBusinessMarketplaceOrder(businessId: string, orderId: string) {
     if (!/^[a-f\d]{24}$/i.test(businessId ?? '') || !/^[a-f\d]{64}$/i.test(orderId ?? '')) {
       throw new BadRequestException('شناسه کسب‌وکار یا سفارش برای رزرو موجودی معتبر نیست.');
