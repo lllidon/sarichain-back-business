@@ -708,7 +708,7 @@ export class SalesService {
     }
     if (invoice.status === 'void') throw new ConflictException('فاکتور باطل‌شده قابل صدور نیست.');
     if (invoice.status === 'draft' || invoice.status === 'issuing') {
-      return this.issueInvoice(request, invoiceId);
+      return this.issueInvoice(request, invoiceId, true);
     }
     return invoice.toObject ? invoice.toObject() : invoice;
   }
@@ -744,10 +744,13 @@ export class SalesService {
     return invoice;
   }
 
-  async issueInvoice(request: TenantRequest, id: string) {
+  async issueInvoice(request: TenantRequest, id: string, allowMarketplace = false) {
     const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
     let invoice = await invoices.findById(id).exec();
     if (!invoice) throw new NotFoundException('فاکتور پیدا نشد.');
+    if (invoice.marketplaceSource?.provider === 'dehaat' && !allowMarketplace) {
+      throw new ConflictException('فاکتور سفارش دهات فقط پس از تأیید فروشنده و از مسیر پردازش سفارش صادر می‌شود.');
+    }
     if (['issued', 'partially_paid', 'paid'].includes(invoice.status)) return invoice;
     if (invoice.status === 'void') throw new ConflictException('فاکتور باطل‌شده قابل صدور نیست.');
     if (invoice.status === 'draft') {
@@ -792,6 +795,9 @@ export class SalesService {
     const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
     let invoice = await invoices.findById(id).exec();
     if (!invoice) throw new NotFoundException('فاکتور پیدا نشد.');
+    if (invoice.marketplaceSource?.provider === 'dehaat') {
+      throw new ConflictException('دریافت وجه سفارش دهات فقط پس از تحویل نهایی و از مسیر تسویه خودکار انجام می‌شود.');
+    }
     if (!['issued', 'partially_paid', 'paid'].includes(invoice.status)) {
       throw new ConflictException('برای فاکتور پیش‌نویس یا در حال صدور نمی‌توان دریافت وجه ثبت کرد.');
     }
@@ -845,6 +851,8 @@ export class SalesService {
 
   async voidInvoice(request: TenantRequest, id: string) {
     const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
+    const marketplaceInvoice = await invoices.findOne({ _id: id, 'marketplaceSource.provider': 'dehaat' }).lean().exec();
+    if (marketplaceInvoice) throw new ConflictException('فاکتور سفارش بازارگاه دهات از این مسیر قابل ابطال نیست.');
     const result = await invoices.updateOne(
       { _id: id, status: 'draft' },
       { $set: { status: 'void', voidedAt: new Date() } },
