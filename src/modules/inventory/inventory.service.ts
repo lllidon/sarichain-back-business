@@ -130,11 +130,27 @@ export class InventoryService {
     if (!db) throw new ConflictException('اتصال پایگاه داده کسب‌وکار آماده نیست.');
     const collection = db.collection<any>('marketplace_sync_states');
     const filter = productId ? { _id: productId } : {};
-    const [items, total] = await Promise.all([
+    const [items, total, syncState] = await Promise.all([
       collection.find(filter).sort({ updatedAt: -1 }).limit(500).toArray(),
       collection.countDocuments(filter),
+      db.collection<any>('integration_sync_state').findOne(
+        { _id: 'marketplace-catalog-v2' },
+        { projection: { leaseUntil: 1, lastStartedAt: 1, lastCompletedAt: 1, lastTrigger: 1, nextAttemptAt: 1 } },
+      ),
     ]);
-    return { items, total };
+    const now = new Date();
+    const leaseUntil = syncState?.leaseUntil ? new Date(syncState.leaseUntil) : null;
+    return {
+      items,
+      total,
+      sync: {
+        running: Boolean(leaseUntil && leaseUntil.getTime() > now.getTime()),
+        lastStartedAt: syncState?.lastStartedAt ?? null,
+        lastCompletedAt: syncState?.lastCompletedAt ?? null,
+        lastTrigger: syncState?.lastTrigger ?? null,
+        nextScheduledAt: syncState?.nextAttemptAt ?? null,
+      },
+    };
   }
 
   async syncMarketplaceProduct(request: TenantRequest, productId: string): Promise<
