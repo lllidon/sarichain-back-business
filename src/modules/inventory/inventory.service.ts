@@ -219,7 +219,13 @@ export class InventoryService {
     );
     // A marketplace offer has one pickup point. Publish stock from the selected
     // location only, so the route never points to a warehouse that does not hold it.
-    const pickup = pickupCandidates.find(candidate => candidate.stock > 0) ?? pickupCandidates[0];
+    const stockedPickupCandidates = pickupCandidates.filter(candidate => candidate.stock > 0);
+    if (totalStock > 0 && !stockedPickupCandidates.length) {
+      throw new BadRequestException(
+        'موجودی این محصول در انباری قرار دارد که موقعیت جغرافیایی معتبر ندارد؛ موقعیت همان انبارِ دارای موجودی را ثبت کنید.',
+      );
+    }
+    const pickup = stockedPickupCandidates[0] ?? pickupCandidates[0];
     const stock = pickup ? pickup.stock : totalStock;
     const pickupLocation = pickup ? {
       id: String(pickup.warehouse._id),
@@ -256,7 +262,7 @@ export class InventoryService {
 
   private async scheduleMarketplaceRefresh(request: TenantRequest) {
     try {
-      await this.ensureMarketplaceSync(request, 'manual');
+      await this.ensureMarketplaceSync(request, 'manual', true);
     } catch (error) {
       this.logger.warn(
         'Warehouse changed but marketplace refresh could not be scheduled: ' +
@@ -272,6 +278,15 @@ export class InventoryService {
     this.marketplaceSyncQueues.set(key, next);
     return next.finally(() => {
       if (this.marketplaceSyncQueues.get(key) === next) this.marketplaceSyncQueues.delete(key);
+    });
+  }
+
+  private scheduleProductMarketplaceSync(request: TenantRequest, productId: string) {
+    void this.enqueueMarketplaceSync(request, productId).catch(error => {
+      this.logger.warn(
+        'Marketplace sync could not be queued after inventory movement for product ' + productId + ': ' +
+        (error instanceof Error ? error.message : 'Unknown error'),
+      );
     });
   }
 
@@ -583,7 +598,7 @@ export class InventoryService {
 
     const existing = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
     if (existing?.status === 'applied') {
-
+      this.scheduleProductMarketplaceSync(request, input.productId);
       return existing;
     }
     const balance = await balances.findOneAndUpdate(
@@ -615,13 +630,14 @@ export class InventoryService {
 
       const retry = await movements.findOne({ idempotencyKey: input.idempotencyKey }).exec();
       if (retry?.status === 'applied') {
-
+        this.scheduleProductMarketplaceSync(request, input.productId);
         return retry;
       }
       if (retry?.status === 'pending') {
         await this.applyPending(retry, current, balances, movements, lockToken);
-
-        return movements.findById(retry._id).lean().exec();
+        const applied = await movements.findById(retry._id).lean().exec();
+        this.scheduleProductMarketplaceSync(request, input.productId);
+        return applied;
       }
 
       const delta = this.roundQuantity(input.quantityDeltaBase);
@@ -652,13 +668,14 @@ export class InventoryService {
         reason: input.reason,
       });
       await this.applyPending(movement, current, balances, movements, lockToken, averageCostMinor);
-
-      return movements.findById(movement._id).lean().exec();
+      const applied = await movements.findById(movement._id).lean().exec();
+      this.scheduleProductMarketplaceSync(request, input.productId);
+      return applied;
     } catch (error) {
       if (this.isDuplicateKey(error)) {
         const duplicate = await movements.findOne({ idempotencyKey: input.idempotencyKey }).lean().exec();
         if (duplicate?.status === 'applied') {
-
+          this.scheduleProductMarketplaceSync(request, input.productId);
           return duplicate;
         }
       }
