@@ -54,7 +54,26 @@ export class AccountingService {
     });
   }
 
+  private async ensureMarketplaceAccounts(request: TenantRequest) {
+    const db = request.tenantConnection.db;
+    if (!db) throw new Error('Tenant database is not connected.');
+    const accounts = db.collection<any>('chart_of_accounts');
+    await Promise.all([
+      accounts.updateOne(
+        { code: '1110' },
+        { $setOnInsert: { code: '1110', name: 'کیف پول ریالی دهات', type: 'asset', isSystem: true, isActive: true, createdAt: new Date() } },
+        { upsert: true },
+      ),
+      accounts.updateOne(
+        { code: '5300' },
+        { $setOnInsert: { code: '5300', name: 'هزینه پورسانت بازارگاه دهات', type: 'expense', isSystem: true, isActive: true, createdAt: new Date() } },
+        { upsert: true },
+      ),
+    ]);
+  }
+
   async postMarketplaceSettlement(request: TenantRequest, invoice: any, settlement: any) {
+    await this.ensureMarketplaceAccounts(request);
     const gross = this.money(settlement?.grossAmountMinor);
     const commission = this.money(settlement?.commissionAmountMinor);
     const payout = this.money(settlement?.payoutAmountMinor);
@@ -91,6 +110,7 @@ export class AccountingService {
   }
 
   async financialSummary(request: TenantRequest) {
+    await this.ensureMarketplaceAccounts(request);
     const db = request.tenantConnection.db;
     if (!db) throw new Error('Tenant database is not connected.');
     const journals = db.collection<any>('journal_entries');
@@ -159,6 +179,7 @@ export class AccountingService {
   }
 
   async accounts(request: TenantRequest) {
+    await this.ensureMarketplaceAccounts(request);
     const db = request.tenantConnection.db;
     if (!db) throw new Error('Tenant database is not connected.');
     return db.collection('chart_of_accounts').find({ isActive: true }).sort({ code: 1 }).toArray();
