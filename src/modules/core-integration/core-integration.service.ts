@@ -220,8 +220,8 @@ export class CoreIntegrationService {
   }
 
   async listBusinessMarketplaceOrders(businessId: string): Promise<any[]> {
-    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '')) throw new BadRequestException('شناسه کسب‌وکار برای دریافت سفارش‌ها معتبر نیست.');
-    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    if (!/^[a-f\d]{24}$/i.test(businessId ?? '')) throw new BadRequestException('شناسه کسب‌وکار برای دریافت سفارش‌ها معتبر نیست.');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
     if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به سفارش‌های بازارگاه دهات پیکربندی نشده است.');
     let response: Response;
@@ -250,7 +250,7 @@ export class CoreIntegrationService {
   }
 
   async reserveBusinessMarketplaceOrder(businessId: string, orderId: string) {
-    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-f\\d]{64}$/i.test(orderId ?? '')) {
+    if (!/^[a-f\d]{24}$/i.test(businessId ?? '') || !/^[a-f\d]{64}$/i.test(orderId ?? '')) {
       throw new BadRequestException('شناسه کسب‌وکار یا سفارش برای رزرو موجودی معتبر نیست.');
     }
     return this.postBusinessOrderAction(
@@ -261,7 +261,7 @@ export class CoreIntegrationService {
   }
 
   async acknowledgeBusinessMarketplaceOrder(businessId: string, orderId: string, externalDocumentId: string) {
-    if (!/^[a-f\\d]{24}$/i.test(businessId ?? '') || !/^[a-f\\d]{64}$/i.test(orderId ?? '') ||
+    if (!/^[a-f\d]{24}$/i.test(businessId ?? '') || !/^[a-f\d]{64}$/i.test(orderId ?? '') ||
         !externalDocumentId?.trim() || externalDocumentId.length > 120) {
       throw new BadRequestException('اطلاعات تأیید فاکتور سفارش بازارگاه معتبر نیست.');
     }
@@ -273,7 +273,7 @@ export class CoreIntegrationService {
   }
 
   private async postBusinessOrderAction(path: string, body: Record<string, unknown>, fallbackMessage: string) {
-    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\\/+$/, '');
+    const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
     if (!baseUrl || !serviceToken) throw new ServiceUnavailableException('اتصال امن به سفارش‌های بازارگاه دهات پیکربندی نشده است.');
     let response: Response;
