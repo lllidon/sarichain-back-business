@@ -464,7 +464,13 @@ export class SalesService {
     const pattern = escaped ? new RegExp(escaped, 'iu') : undefined;
     const filter = {
       ...(status && { status }),
-      ...(pattern && { $or: [{ number: pattern }, { 'customerSnapshot.displayName': pattern }] }),
+      ...(pattern && { $or: [
+        { number: pattern },
+        { 'customerSnapshot.displayName': pattern },
+        { 'marketplaceSource.orderNumber': pattern },
+        { 'marketplaceSource.buyerName': pattern },
+        { 'marketplaceSource.orderId': pattern },
+      ] }),
     };
     const [items, total] = await Promise.all([
       invoices.find(filter).sort({ createdAt: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).lean().exec(),
