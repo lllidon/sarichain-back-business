@@ -66,6 +66,21 @@ const InvoiceItemSchema = new Schema({
   commissionPolicyVersion: { type: Number, min: 0 },
 }, { _id: true, strict: 'throw' });
 
+const MarketplaceCustomerDeliveryPreferenceSchema = new Schema({
+  method: { type: String, enum: ['economy', 'standard', 'express', 'urgent', 'pickup_at_farm'] },
+  dispatchDate: { type: String, maxlength: 10 },
+  slot: { type: String, enum: ['morning', 'afternoon', 'evening'] },
+  priority: { type: String, enum: ['low', 'normal', 'high', 'urgent'] },
+  routeMode: { type: String, enum: ['direct', 'hub', 'self_pickup'] },
+}, { _id: false, strict: 'throw' });
+
+const MarketplaceBusinessLoadingScheduleSchema = new Schema({
+  loadingDate: { type: String, required: true, maxlength: 10 },
+  loadingSlot: { type: String, enum: ['morning', 'afternoon', 'evening'], required: true },
+  confirmedAt: { type: Date },
+  confirmedBy: { type: String, maxlength: 80 },
+}, { _id: false, strict: 'throw' });
+
 const MarketplaceInvoiceSourceSchema = new Schema({
   provider: { type: String, enum: ['dehaat'], required: true },
   orderId: { type: String, required: true, maxlength: 80 },
@@ -76,6 +91,8 @@ const MarketplaceInvoiceSourceSchema = new Schema({
   buyerPhone: { type: String, maxlength: 24 },
   buyerCity: { type: String, maxlength: 100 },
   buyerProvince: { type: String, maxlength: 100 },
+  customerDeliveryPreference: { type: MarketplaceCustomerDeliveryPreferenceSchema },
+  businessLoadingSchedule: { type: MarketplaceBusinessLoadingScheduleSchema },
   paymentMethod: { type: String, enum: ['karsha'], default: 'karsha' },
   paymentStatus: { type: String, enum: ['held', 'settled', 'refunded'], default: 'held' },
   settlementStatus: { type: String, enum: ['pending', 'settled', 'refunded'], default: 'pending' },

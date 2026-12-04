@@ -65,13 +65,25 @@ export class SalesController {
   updateMarketplaceFulfillment(
     @Req() request: TenantRequest,
     @Param('orderId') orderId: string,
-    @Body() input: { status?: 'accepted' | 'preparing' | 'ready' },
+    @Body() input: { status?: 'accepted' | 'preparing' | 'ready'; loadingDate?: string; loadingSlot?: string },
   ) {
     const status = input?.status;
     if (!['accepted', 'preparing', 'ready'].includes(String(status))) {
       throw new BadRequestException('مرحله پردازش سفارش معتبر نیست.');
     }
-    return this.sales.updateMarketplaceFulfillment(request, orderId, status!);
+    const loadingDate = String(input?.loadingDate ?? '').trim();
+    const loadingSlot = String(input?.loadingSlot ?? '').trim();
+    if (status === 'accepted') {
+      const parsedDate = new Date(loadingDate + 'T00:00:00Z');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(loadingDate) ||
+          Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== loadingDate) {
+        throw new BadRequestException('تاریخ بارگیری معتبر نیست.');
+      }
+      if (!['morning', 'afternoon', 'evening'].includes(loadingSlot)) {
+        throw new BadRequestException('بازه زمانی بارگیری معتبر نیست.');
+      }
+    }
+    return this.sales.updateMarketplaceFulfillment(request, orderId, status!, status === 'accepted' ? { loadingDate, loadingSlot } : undefined);
   }
 
   @Get('invoices')

@@ -378,12 +378,16 @@ export class SalesService {
     const sourceStatus = String(order.fulfillmentStatus ?? 'pending');
     const status = ['pending', 'accepted', 'preparing', 'ready', 'handed_over', 'completed'].includes(sourceStatus)
       ? sourceStatus : 'pending';
+    const customerDeliveryPreference = this.marketplaceDeliveryPreference(order.delivery);
+    const businessLoadingSchedule = this.marketplaceBusinessLoadingSchedule(order.fulfillmentSchedule);
     const raw = request.tenantConnection.collection('invoices');
     await raw.updateOne(
       { _id: invoice._id, 'marketplaceSource.provider': 'dehaat' },
       { $set: {
         'marketplaceSource.fulfillmentStatus': status,
         'marketplaceSource.coreOrderStatus': String(order.status ?? 'unknown'),
+        ...(customerDeliveryPreference ? { 'marketplaceSource.customerDeliveryPreference': customerDeliveryPreference } : {}),
+        ...(businessLoadingSchedule ? { 'marketplaceSource.businessLoadingSchedule': businessLoadingSchedule } : {}),
         ...(status === 'handed_over' && !invoice.marketplaceSource?.handedOverAt ? { 'marketplaceSource.handedOverAt': new Date() } : {}),
         updatedAt: new Date(),
       } },
@@ -406,8 +410,16 @@ export class SalesService {
     return updated;
   }
 
-  async updateMarketplaceFulfillment(request: TenantRequest, orderId: string, target: 'accepted' | 'preparing' | 'ready') {
+  async updateMarketplaceFulfillment(
+    request: TenantRequest, orderId: string, target: 'accepted' | 'preparing' | 'ready',
+    schedule?: { loadingDate: string; loadingSlot: string },
+  ) {
     const businessId = String(request.tenant.businessId);
+    if (target === 'accepted' && (!schedule ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(schedule.loadingDate) ||
+        !['morning', 'afternoon', 'evening'].includes(schedule.loadingSlot))) {
+      throw new BadRequestException('برای تأیید سفارش، تاریخ و بازه بارگیری را مشخص کنید.');
+    }
     const invoice = await this.findMarketplaceOrderInvoice(request, orderId);
     if (!invoice || invoice.marketplaceSource?.provider !== 'dehaat' ||
         String(invoice.marketplaceSource?.businessId ?? '') !== businessId) {
@@ -434,8 +446,10 @@ export class SalesService {
           invoiceNumber: String(issued.number ?? ''),
         });
         stage = 'fulfillment.accepted';
-        await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, 'accepted');
-        await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'fulfillment.accepted', 'succeeded');
+        await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, 'accepted', schedule);
+        await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'fulfillment.accepted', 'succeeded', {
+          loadingDate: schedule?.loadingDate, loadingSlot: schedule?.loadingSlot,
+        });
         stage = 'order.acknowledge';
         await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued.number ?? issued._id));
         await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'order.acknowledged', 'succeeded');
@@ -453,6 +467,12 @@ export class SalesService {
           ...(target === 'accepted' ? { 'marketplaceSource.acceptedAt': now } : {}),
           ...(target === 'preparing' ? { 'marketplaceSource.preparingAt': now } : {}),
           ...(target === 'ready' ? { 'marketplaceSource.readyAt': now } : {}),
+          ...(target === 'accepted' && schedule ? { 'marketplaceSource.businessLoadingSchedule': {
+            loadingDate: schedule.loadingDate,
+            loadingSlot: schedule.loadingSlot,
+            confirmedAt: now,
+            confirmedBy: request.actor.id,
+          } } : {}),
           updatedAt: now,
         } },
       );
@@ -727,6 +747,8 @@ export class SalesService {
       throw new BadRequestException('جمع مبلغ سفارش بازارگاه معتبر نیست.');
     }
 
+    const customerDeliveryPreference = this.marketplaceDeliveryPreference(order.delivery);
+    const businessLoadingSchedule = this.marketplaceBusinessLoadingSchedule(order.fulfillmentSchedule);
     const invoiceData = {
       number,
       idempotencyKey: existing?.idempotencyKey ?? ('dehaat-order:' + orderId),
@@ -740,6 +762,8 @@ export class SalesService {
         ...(order.customer?.phone && { buyerPhone: String(order.customer.phone) }),
         ...(order.customer?.city && { buyerCity: String(order.customer.city) }),
         ...(order.customer?.province && { buyerProvince: String(order.customer.province) }),
+        ...(customerDeliveryPreference ? { customerDeliveryPreference } : {}),
+        ...(businessLoadingSchedule ? { businessLoadingSchedule } : {}),
         paymentMethod: 'karsha',
         paymentStatus: 'held',
         settlementStatus: 'pending',
@@ -945,6 +969,46 @@ export class SalesService {
     );
     if (result.modifiedCount !== 1) throw new ConflictException('فقط فاکتور پیش‌نویس را می‌توان باطل کرد.');
     return { success: true };
+  }
+
+  private marketplaceDeliveryPreference(delivery: any) {
+    if (!delivery || typeof delivery !== 'object') return undefined;
+    const methods = ['economy', 'standard', 'express', 'urgent', 'pickup_at_farm'];
+    const slots = ['morning', 'afternoon', 'evening'];
+    const routeModes = ['direct', 'hub', 'self_pickup'];
+    const rawMethod = String(delivery.method ?? '');
+    const method = methods.includes(rawMethod) ? rawMethod : undefined;
+    const rawSlot = String(delivery.slot ?? '');
+    const slot = slots.includes(rawSlot) ? rawSlot : undefined;
+    const dispatchDate = /^\d{4}-\d{2}-\d{2}$/.test(String(delivery.dispatchDate ?? ''))
+      ? String(delivery.dispatchDate) : undefined;
+    const rawRouteMode = String(delivery.routeMode ?? '');
+    const routeMode = routeModes.includes(rawRouteMode) ? rawRouteMode : undefined;
+    const priority = method === 'urgent' ? 'urgent' : method === 'express' ? 'high' : method === 'economy' ? 'low' : 'normal';
+    return {
+      ...(method ? { method } : {}),
+      ...(dispatchDate ? { dispatchDate } : {}),
+      ...(slot ? { slot } : {}),
+      priority,
+      ...(routeMode ? { routeMode } : {}),
+    };
+  }
+
+  private marketplaceBusinessLoadingSchedule(schedule: any) {
+    if (!schedule || typeof schedule !== 'object') return undefined;
+    const loadingDate = String(schedule.loadingDate ?? '');
+    const loadingSlot = String(schedule.loadingSlot ?? '');
+    const parsedDate = new Date(loadingDate + 'T00:00:00Z');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(loadingDate) ||
+        Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== loadingDate ||
+        !['morning', 'afternoon', 'evening'].includes(loadingSlot)) return undefined;
+    const confirmedAt = schedule.acceptedAt ? new Date(schedule.acceptedAt) : null;
+    return {
+      loadingDate,
+      loadingSlot,
+      ...(confirmedAt && !Number.isNaN(confirmedAt.getTime()) ? { confirmedAt } : {}),
+      ...(schedule.confirmedBy ? { confirmedBy: String(schedule.confirmedBy) } : {}),
+    };
   }
 
   private async getCartDocument(request: TenantRequest, id: string) {

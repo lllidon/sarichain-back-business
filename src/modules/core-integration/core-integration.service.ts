@@ -311,10 +311,18 @@ export class CoreIntegrationService {
     );
   }
 
-  async updateBusinessMarketplaceOrderFulfillment(businessId: string, orderId: string, status: 'accepted' | 'preparing' | 'ready') {
+  async updateBusinessMarketplaceOrderFulfillment(
+    businessId: string, orderId: string, status: 'accepted' | 'preparing' | 'ready',
+    schedule?: { loadingDate: string; loadingSlot: string },
+  ) {
     if (!/^[a-f\d]{24}$/i.test(businessId ?? '') || !/^[a-f\d]{64}$/i.test(orderId ?? '') ||
         !['accepted', 'preparing', 'ready'].includes(status)) {
       throw new BadRequestException('شناسه یا مرحله پردازش سفارش بازارگاه معتبر نیست.');
+    }
+    if (status === 'accepted' && (!schedule ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(schedule.loadingDate) ||
+        !['morning', 'afternoon', 'evening'].includes(schedule.loadingSlot))) {
+      throw new BadRequestException('زمان بارگیری برای تأیید سفارش الزامی و معتبر است.');
     }
     const baseUrl = this.config.get<string>('CORE_API_URL')?.replace(/\/+$/, '');
     const serviceToken = this.config.get<string>('CORE_SERVICE_TOKEN');
@@ -324,7 +332,7 @@ export class CoreIntegrationService {
       response = await fetch(baseUrl + '/internal/business-orders/' + encodeURIComponent(businessId) + '/' + encodeURIComponent(orderId) + '/fulfillment', {
         method: 'PATCH',
         headers: { 'content-type': 'application/json', 'x-internal-service-token': serviceToken },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, ...(status === 'accepted' && schedule ? schedule : {}) }),
         signal: AbortSignal.timeout(12_000),
       });
     } catch { throw new ServiceUnavailableException('به‌روزرسانی مرحله سفارش در دهات ناموفق بود.'); }
