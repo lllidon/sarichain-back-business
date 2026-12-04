@@ -348,7 +348,7 @@ export class SalesService {
     await db.collection<any>('marketplaceOrderSyncLogs').insertOne({
       _id: randomUUID(), orderId, orderNumber, stage, status,
       ...(details && { details }),
-      ...(error && { error: error instanceof Error ? error.message : String(error) }),
+      ...(error !== undefined ? { error: error instanceof Error ? error.message : String(error) } : {}),
       occurredAt: new Date(), schemaVersion: 1,
     }).catch(() => undefined);
   }
@@ -516,7 +516,7 @@ export class SalesService {
       receivedAt: settlement.deliveredAt ? new Date(settlement.deliveredAt) : now,
       receivedBy: 'dehaat-marketplace',
     };
-    const raw = request.tenantConnection.collection('invoices');
+    const raw = request.tenantConnection.collection<any>('invoices');
     await raw.updateOne(
       { _id: invoice._id, 'payments.idempotencyKey': { $ne: idempotencyKey } },
       { $push: { payments: payment } },
