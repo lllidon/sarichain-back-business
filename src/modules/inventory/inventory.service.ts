@@ -139,7 +139,7 @@ export class InventoryService {
 
   async syncMarketplaceProduct(request: TenantRequest, productId: string): Promise<
     | { status: 'skipped' | 'disabled'; reason: string }
-    | { status: 'published'; stock: number; priceKarsha: number; offerId: string }
+    | { status: 'published'; stock: number; priceKarsha: number; offerId: string; warehouseId?: string; warehouseName?: string }
   > {
     if (!isObjectIdOrHexString(productId)) throw new NotFoundException('محصول پیدا نشد.');
     const products = tenantModel<any>(request.tenantConnection, 'BusinessProduct', BusinessProductSchema, 'business_products');
@@ -185,11 +185,52 @@ export class InventoryService {
     }
 
     const balances = tenantModel<any>(request.tenantConnection, 'InventoryBalance', InventoryBalanceSchema, 'inventory_balances');
-    const totals = await balances.aggregate([
-      { $match: { productId: new Types.ObjectId(String(product._id)) } },
-      { $group: { _id: null, quantityBase: { $sum: '$quantityBase' } } },
-    ]).exec();
-    const stock = Math.max(0, Math.round(Number(totals[0]?.quantityBase ?? 0) * 1000) / 1000);
+    const warehouses = tenantModel<any>(request.tenantConnection, 'BusinessWarehouse', WarehouseSchema, 'warehouses');
+    const [balanceRows, warehouseRows] = await Promise.all([
+      balances.find({ productId: new Types.ObjectId(String(product._id)) }).select('warehouseId quantityBase').lean().exec(),
+      warehouses.find({ isActive: { $ne: false }, archivedAt: null }).lean().exec(),
+    ]);
+    const stockByWarehouse = new Map<string, number>();
+    for (const balance of balanceRows) {
+      const key = String(balance.warehouseId);
+      stockByWarehouse.set(key, (stockByWarehouse.get(key) ?? 0) + Number(balance.quantityBase ?? 0));
+    }
+    const totalStock = Math.max(0, Math.round(
+      [...stockByWarehouse.values()].reduce((total, quantity) => total + quantity, 0) * 1000,
+    ) / 1000);
+    const pickupCandidates = warehouseRows.flatMap(warehouse => {
+      const coordinates = warehouse.location?.coordinates;
+      if (!Array.isArray(coordinates) || coordinates.length !== 2 ||
+          !Number.isFinite(Number(coordinates[0])) || !Number.isFinite(Number(coordinates[1])) ||
+          Math.abs(Number(coordinates[0])) > 180 || Math.abs(Number(coordinates[1])) > 90) return [];
+      const warehouseStock = Math.max(0, Math.round(
+        Number(stockByWarehouse.get(String(warehouse._id)) ?? 0) * 1000,
+      ) / 1000);
+      return [{
+        warehouse,
+        stock: warehouseStock,
+        latitude: Number(coordinates[1]),
+        longitude: Number(coordinates[0]),
+      }];
+    }).sort((left, right) =>
+      Number(Boolean(right.warehouse.isDefault)) - Number(Boolean(left.warehouse.isDefault)) ||
+      right.stock - left.stock ||
+      String(left.warehouse.name ?? '').localeCompare(String(right.warehouse.name ?? ''), 'fa'),
+    );
+    // A marketplace offer has one pickup point. Publish stock from the selected
+    // location only, so the route never points to a warehouse that does not hold it.
+    const pickup = pickupCandidates.find(candidate => candidate.stock > 0) ?? pickupCandidates[0];
+    const stock = pickup ? pickup.stock : totalStock;
+    const pickupLocation = pickup ? {
+      id: String(pickup.warehouse._id),
+      title: String(pickup.warehouse.name ?? 'انبار کسب‌وکار'),
+      ...(pickup.warehouse.address && { address: String(pickup.warehouse.address) }),
+      ...(pickup.warehouse.description && { details: String(pickup.warehouse.description) }),
+      ...(pickup.warehouse.city && { city: String(pickup.warehouse.city) }),
+      ...(pickup.warehouse.province && { province: String(pickup.warehouse.province) }),
+      latitude: pickup.latitude,
+      longitude: pickup.longitude,
+    } : null;
 
     const result = await this.core.syncBusinessMarketplaceOffer({
       businessId,
@@ -200,9 +241,16 @@ export class InventoryService {
       currencyCode,
       stock,
       unit,
+      pickupLocation,
       isActive: true,
     });
-    return { status: 'published', stock, priceKarsha: result.priceKarsha, offerId: result.id };
+    return {
+      status: 'published',
+      stock,
+      priceKarsha: result.priceKarsha,
+      offerId: result.id,
+      ...(pickup && { warehouseId: String(pickup.warehouse._id), warehouseName: pickup.warehouse.name }),
+    };
   }
 
 
