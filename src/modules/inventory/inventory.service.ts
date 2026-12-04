@@ -254,6 +254,17 @@ export class InventoryService {
   }
 
 
+  private async scheduleMarketplaceRefresh(request: TenantRequest) {
+    try {
+      await this.ensureMarketplaceSync(request, 'manual');
+    } catch (error) {
+      this.logger.warn(
+        'Warehouse changed but marketplace refresh could not be scheduled: ' +
+        (error instanceof Error ? error.message : 'Unknown error'),
+      );
+    }
+  }
+
   private enqueueMarketplaceSync(request: TenantRequest, productId: string) {
     const key = String(request.tenant.businessId) + ':' + productId;
     const previous = this.marketplaceSyncQueues.get(key) ?? Promise.resolve();
@@ -310,6 +321,8 @@ export class InventoryService {
             stock: result.stock,
             priceKarsha: result.priceKarsha,
             offerId: result.offerId,
+            warehouseId: result.warehouseId ?? null,
+            warehouseName: result.warehouseName ?? null,
             lastSuccessAt: new Date(),
           } : result.status === 'disabled' ? {
             stock: 0,
@@ -357,13 +370,15 @@ export class InventoryService {
     const location = this.buildWarehouseLocation(latitude, longitude);
     if (!location) throw new BadRequestException('موقعیت دقیق انبار را روی نقشه انتخاب کنید.');
     try {
-      return await warehouses.create({
+      const created = await warehouses.create({
         ...fields,
         ...placement,
         location,
         code: input.code.trim().toUpperCase(),
         isActive: true,
       });
+      await this.scheduleMarketplaceRefresh(request);
+      return created;
     } catch (error) {
       if (this.isDuplicateKey(error)) throw new ConflictException('کد انبار تکراری است.');
       throw error;
@@ -394,7 +409,9 @@ export class InventoryService {
         : this.buildWarehouseLocation(latitude, longitude);
     }
     try {
-      return await warehouse.save();
+      const updated = await warehouse.save();
+      await this.scheduleMarketplaceRefresh(request);
+      return updated;
     } catch (error) {
       if (this.isDuplicateKey(error)) throw new ConflictException('کد انبار تکراری است.');
       throw error;
@@ -448,6 +465,7 @@ export class InventoryService {
     warehouse.isActive = false;
     warehouse.archivedAt = new Date();
     await warehouse.save();
+    await this.scheduleMarketplaceRefresh(request);
     return { success: true };
   }
 
