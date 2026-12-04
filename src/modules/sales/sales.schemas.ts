@@ -58,6 +58,9 @@ const InvoiceItemSchema = new Schema({
   taxMinor: { type: Number, required: true },
   totalMinor: { type: Number, required: true },
   currencyCode: { type: String, required: true },
+  commissionRateBps: { type: Number, min: 0, max: 10000 },
+  commissionMinor: { type: Number, min: 0 },
+  exchangeRateTomanPerKarsha: { type: Number, min: 0 },
 }, { _id: true, strict: 'throw' });
 
 const MarketplaceInvoiceSourceSchema = new Schema({
@@ -73,12 +76,25 @@ const MarketplaceInvoiceSourceSchema = new Schema({
   paymentMethod: { type: String, enum: ['karsha'], default: 'karsha' },
   paymentStatus: { type: String, enum: ['held', 'settled', 'refunded'], default: 'held' },
   settlementStatus: { type: String, enum: ['pending', 'settled', 'refunded'], default: 'pending' },
+  fulfillmentStatus: { type: String, enum: ['pending', 'accepted', 'preparing', 'ready', 'handed_over', 'completed'], default: 'pending' },
+  coreOrderStatus: { type: String, maxlength: 40 },
+  grossAmountMinor: { type: Number, min: 0 },
+  commissionAmountMinor: { type: Number, min: 0 },
+  payoutAmountMinor: { type: Number, min: 0 },
+  exchangeRateTomanPerKarsha: { type: Number, min: 0 },
+  settlementJournalNumber: { type: String, maxlength: 40 },
+  acceptedAt: { type: Date },
+  preparingAt: { type: Date },
+  readyAt: { type: Date },
+  handedOverAt: { type: Date },
+  deliveredAt: { type: Date },
+  settledAt: { type: Date },
 }, { _id: false, strict: 'throw' });
 
 const InvoicePaymentSchema = new Schema({
   idempotencyKey: { type: String, required: true, maxlength: 180 },
   amountMinor: { type: Number, required: true, min: 1 },
-  method: { type: String, enum: ['cash', 'bank_transfer', 'card', 'cheque', 'other'], required: true },
+  method: { type: String, enum: ['cash', 'bank_transfer', 'card', 'cheque', 'other', 'dehaat_escrow'], required: true },
   reference: { type: String, maxlength: 120 },
   receivedAt: { type: Date, required: true },
   receivedBy: { type: String, required: true },
