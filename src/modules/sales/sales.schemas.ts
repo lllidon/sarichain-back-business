@@ -61,6 +61,9 @@ const InvoiceItemSchema = new Schema({
   commissionRateBps: { type: Number, min: 0, max: 10000 },
   commissionMinor: { type: Number, min: 0 },
   exchangeRateTomanPerKarsha: { type: Number, min: 0 },
+  commissionCategoryId: { type: String, maxlength: 80 },
+  commissionCategoryName: { type: String, maxlength: 160 },
+  commissionPolicyVersion: { type: Number, min: 0 },
 }, { _id: true, strict: 'throw' });
 
 const MarketplaceInvoiceSourceSchema = new Schema({
@@ -82,6 +85,9 @@ const MarketplaceInvoiceSourceSchema = new Schema({
   commissionAmountMinor: { type: Number, min: 0 },
   payoutAmountMinor: { type: Number, min: 0 },
   exchangeRateTomanPerKarsha: { type: Number, min: 0 },
+  exchangeRateSnapshots: { type: [Number], default: [] },
+  karshaPayoutMinor: { type: Number, min: 0 },
+  categoryCommissions: { type: [Schema.Types.Mixed], default: [] },
   settlementJournalNumber: { type: String, maxlength: 40 },
   acceptedAt: { type: Date },
   preparingAt: { type: Date },
