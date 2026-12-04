@@ -519,7 +519,7 @@ export class SalesService {
     const raw = request.tenantConnection.collection<any>('invoices');
     await raw.updateOne(
       { _id: invoice._id, 'payments.idempotencyKey': { $ne: idempotencyKey } },
-      { $push: { payments: payment } },
+      { $push: { payments: payment } } as any,
     );
     await raw.updateOne(
       { _id: invoice._id, 'marketplaceSource.orderId': orderId },
