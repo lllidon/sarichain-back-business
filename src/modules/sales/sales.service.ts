@@ -8,6 +8,7 @@ import { AccountingService } from '../accounting/accounting.service';
 import { BusinessProductSchema } from '../catalog/catalog.schemas';
 import { CustomerSchema } from '../customers/customer.schema';
 import { InventoryService } from '../inventory/inventory.service';
+import { CoreIntegrationService } from '../core-integration/core-integration.service';
 import { InventoryBalanceSchema, WarehouseSchema } from '../inventory/inventory.schemas';
 import { CartItemDto, CreateCartDto, InvoicePaymentDto, UpdateCartItemDto } from './sales.dto';
 import { CartSchema, InvoiceSchema } from './sales.schemas';
@@ -17,6 +18,7 @@ export class SalesService {
   constructor(
     private readonly inventory: InventoryService,
     private readonly accounting: AccountingService,
+    private readonly core: CoreIntegrationService,
   ) {}
 
   async createCart(request: TenantRequest, input: CreateCartDto) {
@@ -255,6 +257,81 @@ export class SalesService {
     }
   }
 
+
+  async marketplaceOrderDiagnostics(request: TenantRequest, orderNumber?: string) {
+    const db = request.tenantConnection.db;
+    if (!db) throw new ConflictException('پایگاه داده کسب‌وکار آماده نیست.');
+    const filter = orderNumber ? { orderNumber } : {};
+    const [state, logs, invoices] = await Promise.all([
+      db.collection<any>('marketplaceOrderSyncState').findOne({ _id: 'default' }),
+      db.collection<any>('marketplaceOrderSyncLogs')
+        .find(filter).sort({ occurredAt: -1, _id: -1 }).limit(30).toArray(),
+      db.collection<any>('invoices')
+        .find({
+          'marketplaceSource.provider': 'dehaat',
+          ...(orderNumber ? { 'marketplaceSource.orderNumber': orderNumber } : {}),
+        }, { projection: { number: 1, status: 1, createdAt: 1, totalMinor: 1, currencyCode: 1, marketplaceSource: 1 } })
+        .sort({ createdAt: -1, _id: -1 }).limit(orderNumber ? 3 : 10).toArray(),
+    ]);
+
+    let core: any = null;
+    if (orderNumber) {
+      try {
+        core = await this.core.diagnoseBusinessMarketplaceOrder(
+          String(request.tenant.businessId), orderNumber,
+        );
+      } catch (error) {
+        core = {
+          available: false,
+          errorMessage: error instanceof Error ? error.message : 'دریافت گزارش از هسته دهات ناموفق بود.',
+        };
+      }
+    }
+
+    const localInvoice = orderNumber
+      ? invoices.find(invoice => String(invoice.marketplaceSource?.orderNumber ?? '') === orderNumber) ?? null
+      : null;
+    return {
+      state: state ? {
+        status: state.status ?? 'unknown',
+        lastStartedAt: state.lastStartedAt ?? null,
+        lastCompletedAt: state.lastCompletedAt ?? null,
+        lastFetchedAt: state.lastFetchedAt ?? null,
+        lastFetchedCount: Number(state.lastFetchedCount ?? 0),
+        lastImportedCount: Number(state.lastImportedCount ?? 0),
+        lastFailedCount: Number(state.lastFailedCount ?? 0),
+        lastError: state.lastError ?? null,
+        updatedAt: state.updatedAt ?? null,
+      } : null,
+      logs: logs.map(log => ({
+        orderNumber: log.orderNumber ?? null,
+        stage: log.stage ?? 'unknown',
+        status: log.status ?? 'unknown',
+        error: log.error ?? null,
+        details: log.details ?? null,
+        occurredAt: log.occurredAt ?? null,
+      })),
+      invoices: invoices.map(invoice => ({
+        id: String(invoice._id),
+        number: invoice.number ?? null,
+        status: invoice.status ?? 'unknown',
+        createdAt: invoice.createdAt ?? null,
+        totalMinor: invoice.totalMinor ?? null,
+        currencyCode: invoice.currencyCode ?? 'IRR',
+        orderNumber: invoice.marketplaceSource?.orderNumber ?? null,
+      })),
+      targetOrder: orderNumber ? {
+        orderNumber,
+        core,
+        localInvoice: localInvoice ? {
+          id: String(localInvoice._id),
+          number: localInvoice.number ?? null,
+          status: localInvoice.status ?? 'unknown',
+          createdAt: localInvoice.createdAt ?? null,
+        } : null,
+      } : null,
+    };
+  }
 
   async prepareMarketplaceOrder(request: TenantRequest, order: any) {
     const businessId = String(request.tenant.businessId);
