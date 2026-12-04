@@ -367,7 +367,7 @@ export class SalesService {
     }
     await this.core.reserveBusinessMarketplaceOrder(businessId, orderId);
     const issued = await this.issueMarketplaceOrderInvoice(request, String(invoice._id));
-    await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued.number ?? issued._id));
+    await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued._id));
     return issued;
   }
 
@@ -400,7 +400,7 @@ export class SalesService {
     if (updated && status !== 'pending' && updated.status !== 'draft' && order.businessSyncStatus !== 'synced') {
       await this.core.reserveBusinessMarketplaceOrder(String(request.tenant.businessId), orderId);
       await this.core.acknowledgeBusinessMarketplaceOrder(
-        String(request.tenant.businessId), orderId, String(updated.number ?? updated._id),
+        String(request.tenant.businessId), orderId, String(updated._id),
       );
       await this.recordMarketplaceOrderEvent(
         request, orderId, String(updated.marketplaceSource?.orderNumber ?? orderId),
