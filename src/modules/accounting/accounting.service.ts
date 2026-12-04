@@ -54,6 +54,85 @@ export class AccountingService {
     });
   }
 
+  async postMarketplaceSettlement(request: TenantRequest, invoice: any, settlement: any) {
+    const gross = this.money(settlement?.grossAmountMinor);
+    const commission = this.money(settlement?.commissionAmountMinor);
+    const payout = this.money(settlement?.payoutAmountMinor);
+    if (String(invoice.currencyCode).toUpperCase() !== 'IRR' ||
+        gross <= 0 || gross !== Number(invoice.totalMinor) ||
+        commission + payout !== gross ||
+        !Number.isFinite(Number(settlement?.exchangeRateTomanPerKarsha)) ||
+        Number(settlement.exchangeRateTomanPerKarsha) <= 0) {
+      throw new BadRequestException('اطلاعات تسویه ریالی سفارش دهات با فاکتور یا نرخ تبدیل مطابقت ندارد.');
+    }
+    const sourceId = String(settlement.orderId) + ':' + String(settlement.businessId);
+    const lines: JournalLine[] = [];
+    if (payout > 0) lines.push({
+      accountCode: '1110', accountName: 'کیف پول ریالی دهات',
+      debitMinor: payout, creditMinor: 0,
+    });
+    if (commission > 0) lines.push({
+      accountCode: '5300', accountName: 'هزینه پورسانت بازارگاه دهات',
+      debitMinor: commission, creditMinor: 0,
+    });
+    lines.push({
+      accountCode: '1200', accountName: 'حساب‌های دریافتنی',
+      debitMinor: 0, creditMinor: gross, customerId: String(invoice.customerId),
+    });
+    return this.insertBalancedJournal(request, {
+      sourceType: 'marketplace_settlement',
+      sourceId,
+      sourceEvent: 'delivery_payout',
+      description: 'تسویه سفارش دهات ' + String(settlement.orderNumber ?? settlement.orderId),
+      customerId: String(invoice.customerId),
+      currencyCode: 'IRR',
+      lines,
+    });
+  }
+
+  async financialSummary(request: TenantRequest) {
+    const db = request.tenantConnection.db;
+    if (!db) throw new Error('Tenant database is not connected.');
+    const journals = db.collection<any>('journal_entries');
+    const invoices = db.collection<any>('invoices');
+    const [walletRows, receivableRows, pendingRows, settledRows] = await Promise.all([
+      journals.aggregate([
+        { $unwind: '$lines' },
+        { $match: { 'lines.accountCode': '1110', currencyCode: 'IRR' } },
+        { $group: { _id: null, debit: { $sum: '$lines.debitMinor' }, credit: { $sum: '$lines.creditMinor' } } },
+      ]).toArray(),
+      journals.aggregate([
+        { $unwind: '$lines' },
+        { $match: { 'lines.accountCode': '1200', currencyCode: 'IRR' } },
+        { $group: { _id: null, debit: { $sum: '$lines.debitMinor' }, credit: { $sum: '$lines.creditMinor' } } },
+      ]).toArray(),
+      invoices.aggregate([
+        { $match: {
+          'marketplaceSource.provider': 'dehaat',
+          'marketplaceSource.settlementStatus': 'pending',
+          'marketplaceSource.fulfillmentStatus': { $in: ['accepted', 'preparing', 'ready', 'handed_over'] },
+        } },
+        { $group: { _id: null, amountMinor: { $sum: '$marketplaceSource.payoutAmountMinor' }, count: { $sum: 1 } } },
+      ]).toArray(),
+      invoices.aggregate([
+        { $match: { 'marketplaceSource.provider': 'dehaat', 'marketplaceSource.settlementStatus': 'settled' } },
+        { $group: { _id: null, amountMinor: { $sum: '$marketplaceSource.payoutAmountMinor' }, count: { $sum: 1 } } },
+      ]).toArray(),
+    ]);
+    const wallet = walletRows[0] ?? {};
+    const receivable = receivableRows[0] ?? {};
+    return {
+      currencyCode: 'IRR',
+      walletBalanceMinor: Number(wallet.debit ?? 0) - Number(wallet.credit ?? 0),
+      accountBalanceMinor: Number(receivable.debit ?? 0) - Number(receivable.credit ?? 0),
+      pendingSettlementMinor: Number(pendingRows[0]?.amountMinor ?? 0),
+      pendingSettlementCount: Number(pendingRows[0]?.count ?? 0),
+      settledMarketplaceTotalMinor: Number(settledRows[0]?.amountMinor ?? 0),
+      settledMarketplaceCount: Number(settledRows[0]?.count ?? 0),
+      updatedAt: new Date(),
+    };
+  }
+
   async postPayment(request: TenantRequest, invoice: any, payment: any) {
     const db = request.tenantConnection.db;
     if (!db) throw new Error('Tenant database is not connected.');
