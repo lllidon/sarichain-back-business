@@ -87,13 +87,13 @@ export class MarketplaceOrderSyncScheduler implements OnModuleInit, OnModuleDest
     if (this.running) return;
     this.running = true;
     let processed = 0;
-    let failed = 0;
-    let fetched = 0;
     try {
       let afterId: string | undefined;
       do {
         const page = await this.core.listActiveBusinessTenants(afterId, 100);
         for (const tenant of page.items) {
+          let tenantProcessed = 0;
+          let tenantFailed = 0;
           let request: TenantRequest | undefined;
           try {
             const tenantConnection = await this.connections.getTenantConnection(tenant);
@@ -119,7 +119,6 @@ export class MarketplaceOrderSyncScheduler implements OnModuleInit, OnModuleDest
               lastError: null,
             });
             const orders = await this.core.listBusinessMarketplaceOrders(tenant.businessId);
-            fetched += orders.length;
             await this.recordState(request, {
               lastFetchedAt: new Date(),
               lastFetchedCount: orders.length,
@@ -156,8 +155,9 @@ export class MarketplaceOrderSyncScheduler implements OnModuleInit, OnModuleDest
                   invoiceNumber: String(invoice.number ?? ''),
                 });
                 processed += 1;
+                tenantProcessed += 1;
               } catch (error) {
-                failed += 1;
+                tenantFailed += 1;
                 await this.recordOrderEvent(request, order, stage, 'failed', error);
                 this.logger.warn(
                   'Marketplace order ' + String(order?.orderNumber ?? order?.orderId ?? 'unknown') +
@@ -167,11 +167,11 @@ export class MarketplaceOrderSyncScheduler implements OnModuleInit, OnModuleDest
               }
             }
             await this.recordState(request, {
-              status: failed ? 'partial_failure' : 'success',
+              status: tenantFailed ? 'partial_failure' : 'success',
               lastCompletedAt: new Date(),
               lastFetchedCount: orders.length,
-              lastImportedCount: processed,
-              lastFailedCount: failed,
+              lastImportedCount: tenantProcessed,
+              lastFailedCount: tenantFailed,
               lastError: null,
             });
           } catch (error) {
