@@ -367,7 +367,7 @@ export class SalesService {
     }
     await this.core.reserveBusinessMarketplaceOrder(businessId, orderId);
     const issued = await this.issueMarketplaceOrderInvoice(request, String(invoice._id));
-    await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued._id));
+    await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued.number ?? issued._id));
     return issued;
   }
 
@@ -437,7 +437,7 @@ export class SalesService {
         await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, 'accepted');
         await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'fulfillment.accepted', 'succeeded');
         stage = 'order.acknowledge';
-        await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued._id));
+        await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued.number ?? issued._id));
         await this.recordMarketplaceOrderEvent(request, orderId, orderNumber, 'order.acknowledged', 'succeeded');
       } else {
         await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, target);
