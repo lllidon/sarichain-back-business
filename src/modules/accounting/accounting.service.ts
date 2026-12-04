@@ -132,11 +132,23 @@ export class AccountingService {
           'marketplaceSource.settlementStatus': 'pending',
           'marketplaceSource.fulfillmentStatus': { $in: ['accepted', 'preparing', 'ready', 'handed_over'] },
         } },
-        { $group: { _id: null, amountMinor: { $sum: '$marketplaceSource.payoutAmountMinor' }, count: { $sum: 1 } } },
+        { $group: {
+          _id: null,
+          grossAmountMinor: { $sum: '$marketplaceSource.grossAmountMinor' },
+          commissionAmountMinor: { $sum: '$marketplaceSource.commissionAmountMinor' },
+          amountMinor: { $sum: '$marketplaceSource.payoutAmountMinor' },
+          count: { $sum: 1 },
+        } },
       ]).toArray(),
       invoices.aggregate([
         { $match: { 'marketplaceSource.provider': 'dehaat', 'marketplaceSource.settlementStatus': 'settled' } },
-        { $group: { _id: null, amountMinor: { $sum: '$marketplaceSource.payoutAmountMinor' }, count: { $sum: 1 } } },
+        { $group: {
+          _id: null,
+          grossAmountMinor: { $sum: '$marketplaceSource.grossAmountMinor' },
+          commissionAmountMinor: { $sum: '$marketplaceSource.commissionAmountMinor' },
+          amountMinor: { $sum: '$marketplaceSource.payoutAmountMinor' },
+          count: { $sum: 1 },
+        } },
       ]).toArray(),
     ]);
     const wallet = walletRows[0] ?? {};
@@ -145,8 +157,12 @@ export class AccountingService {
       currencyCode: 'IRR',
       walletBalanceMinor: Number(wallet.debit ?? 0) - Number(wallet.credit ?? 0),
       accountBalanceMinor: Number(receivable.debit ?? 0) - Number(receivable.credit ?? 0),
+      pendingSettlementGrossMinor: Number(pendingRows[0]?.grossAmountMinor ?? 0),
+      pendingCommissionMinor: Number(pendingRows[0]?.commissionAmountMinor ?? 0),
       pendingSettlementMinor: Number(pendingRows[0]?.amountMinor ?? 0),
       pendingSettlementCount: Number(pendingRows[0]?.count ?? 0),
+      settledMarketplaceGrossMinor: Number(settledRows[0]?.grossAmountMinor ?? 0),
+      settledCommissionMinor: Number(settledRows[0]?.commissionAmountMinor ?? 0),
       settledMarketplaceTotalMinor: Number(settledRows[0]?.amountMinor ?? 0),
       settledMarketplaceCount: Number(settledRows[0]?.count ?? 0),
       updatedAt: new Date(),
