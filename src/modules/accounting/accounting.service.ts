@@ -217,6 +217,24 @@ export class AccountingService {
     ]).toArray();
   }
 
+  private assertIdempotentJournal(existing: any, input: {
+    sourceType: string; sourceId: string; sourceEvent: string; currencyCode: string; lines: JournalLine[];
+  }, debit: number, credit: number) {
+    const normalize = (lines: any[]) => (lines ?? []).map(line => ({
+      accountCode: String(line.accountCode),
+      debitMinor: this.money(line.debitMinor),
+      creditMinor: this.money(line.creditMinor),
+      customerId: line.customerId ? String(line.customerId) : null,
+    })).sort((a, b) => a.accountCode.localeCompare(b.accountCode) ||
+      a.debitMinor - b.debitMinor || a.creditMinor - b.creditMinor ||
+      String(a.customerId ?? '').localeCompare(String(b.customerId ?? '')));
+    if (String(existing.currencyCode) !== String(input.currencyCode) ||
+        this.money(existing.totalDebitMinor) !== debit || this.money(existing.totalCreditMinor) !== credit ||
+        JSON.stringify(normalize(existing.lines)) !== JSON.stringify(normalize(input.lines))) {
+      throw new ConflictException('کلید تکراری سند حسابداری با مبلغ یا اقلام متفاوت استفاده شده است.');
+    }
+  }
+
   private async insertBalancedJournal(
     request: TenantRequest,
     input: {
@@ -242,7 +260,10 @@ export class AccountingService {
       sourceId: input.sourceId,
       sourceEvent: input.sourceEvent,
     });
-    if (existing) return existing;
+    if (existing) {
+      this.assertIdempotentJournal(existing, input, debit, credit);
+      return existing;
+    }
 
     const now = new Date();
     const entry = {
@@ -271,7 +292,10 @@ export class AccountingService {
           sourceId: input.sourceId,
           sourceEvent: input.sourceEvent,
         });
-        if (duplicate) return duplicate;
+        if (duplicate) {
+          this.assertIdempotentJournal(duplicate, input, debit, credit);
+          return duplicate;
+        }
       }
       throw error;
     }
