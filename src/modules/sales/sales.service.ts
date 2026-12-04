@@ -333,6 +333,165 @@ export class SalesService {
     };
   }
 
+  async findMarketplaceOrderInvoice(request: TenantRequest, orderId: string) {
+    if (!/^[a-f0-9]{64}$/i.test(orderId)) throw new BadRequestException('شناسه سفارش بازارگاه معتبر نیست.');
+    const invoices = tenantModel<any>(request.tenantConnection, 'BusinessInvoice', InvoiceSchema, 'invoices');
+    return invoices.findOne({ 'marketplaceSource.orderId': orderId }).lean().exec();
+  }
+
+  private async ensureMarketplaceOrderIssued(request: TenantRequest, invoice: any) {
+    const businessId = String(request.tenant.businessId);
+    const orderId = String(invoice?.marketplaceSource?.orderId ?? '');
+    if (invoice?.marketplaceSource?.provider !== 'dehaat' || !/^[a-f0-9]{64}$/i.test(orderId)) {
+      throw new ConflictException('فاکتور سفارش بازارگاه برای صدور معتبر نیست.');
+    }
+    await this.core.reserveBusinessMarketplaceOrder(businessId, orderId);
+    const issued = await this.issueMarketplaceOrderInvoice(request, String(invoice._id));
+    await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued._id));
+    return issued;
+  }
+
+  async syncMarketplaceOrderProgress(request: TenantRequest, order: any) {
+    const orderId = String(order?.orderId ?? '');
+    const invoice = await this.findMarketplaceOrderInvoice(request, orderId);
+    if (!invoice) return null;
+    const sourceStatus = String(order.fulfillmentStatus ?? 'pending');
+    const status = ['pending', 'accepted', 'preparing', 'ready', 'handed_over', 'completed'].includes(sourceStatus)
+      ? sourceStatus : 'pending';
+    const raw = request.tenantConnection.collection('invoices');
+    await raw.updateOne(
+      { _id: invoice._id, 'marketplaceSource.provider': 'dehaat' },
+      { $set: {
+        'marketplaceSource.fulfillmentStatus': status,
+        'marketplaceSource.coreOrderStatus': String(order.status ?? 'unknown'),
+        ...(status === 'handed_over' && !invoice.marketplaceSource?.handedOverAt ? { 'marketplaceSource.handedOverAt': new Date() } : {}),
+        updatedAt: new Date(),
+      } },
+    );
+    let updated = await this.findMarketplaceOrderInvoice(request, orderId);
+    if (updated?.status === 'draft' && status !== 'pending') {
+      await this.ensureMarketplaceOrderIssued(request, updated);
+      updated = await this.findMarketplaceOrderInvoice(request, orderId);
+    }
+    return updated;
+  }
+
+  async updateMarketplaceFulfillment(request: TenantRequest, orderId: string, target: 'accepted' | 'preparing' | 'ready') {
+    const businessId = String(request.tenant.businessId);
+    const invoice = await this.findMarketplaceOrderInvoice(request, orderId);
+    if (!invoice || invoice.marketplaceSource?.provider !== 'dehaat' ||
+        String(invoice.marketplaceSource?.businessId ?? '') !== businessId) {
+      throw new NotFoundException('فاکتور سفارش بازارگاه برای این کسب‌وکار پیدا نشد.');
+    }
+    if (invoice.marketplaceSource?.settlementStatus === 'settled' || invoice.marketplaceSource?.fulfillmentStatus === 'completed') {
+      throw new ConflictException('سفارش تحویل‌شده و تسویه‌شده قابل تغییر مرحله نیست.');
+    }
+    const current = String(invoice.marketplaceSource?.fulfillmentStatus ?? 'pending');
+    const allowed: Record<string, string> = { pending: 'accepted', accepted: 'preparing', preparing: 'ready' };
+    if (current !== target && allowed[current] !== target) {
+      throw new ConflictException('ترتیب مراحل سفارش رعایت نشده است؛ ابتدا مرحله قبلی را تکمیل کنید.');
+    }
+
+    if (target === 'accepted') {
+      await this.core.reserveBusinessMarketplaceOrder(businessId, orderId);
+      await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, 'accepted');
+      const issued = await this.issueMarketplaceOrderInvoice(request, String(invoice._id));
+      await this.core.acknowledgeBusinessMarketplaceOrder(businessId, orderId, String(issued._id));
+    } else {
+      await this.core.updateBusinessMarketplaceOrderFulfillment(businessId, orderId, target);
+    }
+
+    const now = new Date();
+    const raw = request.tenantConnection.collection('invoices');
+    await raw.updateOne(
+      { _id: invoice._id, 'marketplaceSource.provider': 'dehaat' },
+      { $set: {
+        'marketplaceSource.fulfillmentStatus': target,
+        ...(target === 'accepted' ? { 'marketplaceSource.acceptedAt': now } : {}),
+        ...(target === 'preparing' ? { 'marketplaceSource.preparingAt': now } : {}),
+        ...(target === 'ready' ? { 'marketplaceSource.readyAt': now } : {}),
+        updatedAt: now,
+      } },
+    );
+    return this.findMarketplaceOrderInvoice(request, orderId);
+  }
+
+  async settleMarketplaceOrder(request: TenantRequest, settlement: any) {
+    const businessId = String(request.tenant.businessId);
+    const orderId = String(settlement?.orderId ?? '');
+    const grossAmountMinor = Number(settlement?.grossAmountMinor);
+    const commissionAmountMinor = Number(settlement?.commissionAmountMinor);
+    const payoutAmountMinor = Number(settlement?.payoutAmountMinor);
+    const exchangeRateTomanPerKarsha = Number(settlement?.exchangeRateTomanPerKarsha);
+    if (!/^[a-f0-9]{64}$/i.test(orderId) || String(settlement?.businessId ?? '') !== businessId ||
+        String(settlement?.currencyCode ?? '').toUpperCase() !== 'IRR' ||
+        !Number.isSafeInteger(grossAmountMinor) || grossAmountMinor <= 0 ||
+        !Number.isSafeInteger(commissionAmountMinor) || commissionAmountMinor < 0 ||
+        !Number.isSafeInteger(payoutAmountMinor) || payoutAmountMinor < 0 ||
+        commissionAmountMinor + payoutAmountMinor !== grossAmountMinor ||
+        !Number.isFinite(exchangeRateTomanPerKarsha) || exchangeRateTomanPerKarsha <= 0) {
+      throw new BadRequestException('اطلاعات تسویه ریالی سفارش دهات معتبر نیست.');
+    }
+    let invoice = await this.findMarketplaceOrderInvoice(request, orderId);
+    if (!invoice || invoice.marketplaceSource?.provider !== 'dehaat' ||
+        String(invoice.marketplaceSource?.businessId ?? '') !== businessId) {
+      throw new NotFoundException('فاکتور متناظر با تسویه سفارش دهات پیدا نشد.');
+    }
+    if (invoice.status === 'void') throw new ConflictException('فاکتور باطل‌شده قابل تسویه نیست.');
+    if (invoice.status === 'draft' || invoice.status === 'issuing') {
+      await this.ensureMarketplaceOrderIssued(request, invoice);
+      invoice = await this.findMarketplaceOrderInvoice(request, orderId);
+    }
+    if (!invoice || Number(invoice.totalMinor) !== grossAmountMinor || String(invoice.currencyCode).toUpperCase() !== 'IRR') {
+      throw new ConflictException('مبلغ تسویه سفارش با فاکتور ریالی کسب‌وکار مطابقت ندارد.');
+    }
+
+    const journal = await this.accounting.postMarketplaceSettlement(request, invoice, settlement);
+    const idempotencyKey = 'dehaat-settlement:' + orderId;
+    const now = new Date();
+    const payment = {
+      _id: new Types.ObjectId(),
+      idempotencyKey,
+      amountMinor: grossAmountMinor,
+      method: 'dehaat_escrow',
+      reference: String(settlement.orderNumber ?? orderId),
+      receivedAt: settlement.deliveredAt ? new Date(settlement.deliveredAt) : now,
+      receivedBy: 'dehaat-marketplace',
+    };
+    const raw = request.tenantConnection.collection('invoices');
+    await raw.updateOne(
+      { _id: invoice._id, 'payments.idempotencyKey': { $ne: idempotencyKey } },
+      { $push: { payments: payment } },
+    );
+    await raw.updateOne(
+      { _id: invoice._id, 'marketplaceSource.orderId': orderId },
+      { $set: {
+        status: 'paid',
+        paidMinor: grossAmountMinor,
+        dueMinor: 0,
+        'marketplaceSource.paymentStatus': 'settled',
+        'marketplaceSource.settlementStatus': 'settled',
+        'marketplaceSource.fulfillmentStatus': 'completed',
+        'marketplaceSource.coreOrderStatus': 'completed',
+        'marketplaceSource.grossAmountMinor': grossAmountMinor,
+        'marketplaceSource.commissionAmountMinor': commissionAmountMinor,
+        'marketplaceSource.payoutAmountMinor': payoutAmountMinor,
+        'marketplaceSource.exchangeRateTomanPerKarsha': exchangeRateTomanPerKarsha,
+        'marketplaceSource.settlementJournalNumber': String(journal.journalNumber ?? journal._id),
+        'marketplaceSource.deliveredAt': settlement.deliveredAt ? new Date(settlement.deliveredAt) : now,
+        'marketplaceSource.settledAt': now,
+        updatedAt: now,
+      } },
+    );
+    const settledInvoice = await this.findMarketplaceOrderInvoice(request, orderId);
+    return {
+      invoice: settledInvoice,
+      journalNumber: String(journal.journalNumber ?? journal._id),
+      journalId: String(journal._id),
+      idempotent: invoice.marketplaceSource?.settlementStatus === 'settled',
+    };
+  }
+
   async prepareMarketplaceOrder(request: TenantRequest, order: any) {
     const businessId = String(request.tenant.businessId);
     const orderId = String(order?.orderId ?? '');
@@ -360,6 +519,8 @@ export class SalesService {
 
     const normalizedItems: any[] = [];
     const requiredStock = new Map<string, number>();
+    let commissionTotalMinor = 0;
+    const exchangeRates = new Set<number>();
     const productIds = new Set<string>();
     const warehouseIds = new Set<string>();
 
@@ -388,9 +549,19 @@ export class SalesService {
       if (!warehouse) throw new NotFoundException('انبار بارگیری سفارش در پنل کسب‌وکار پیدا نشد: ' + warehouseId);
 
       const grossMinor = Math.round(quantity * unitPriceMinor);
-      if (!Number.isSafeInteger(grossMinor) || grossMinor <= 0) {
-        throw new BadRequestException('مبلغ یکی از اقلام سفارش بیش از حد مجاز یا نامعتبر است.');
+      const commissionRateBps = Number(line.commissionRateBps ?? 0);
+      const exchangeRateTomanPerKarsha = Number(line.exchangeRateTomanPerKarsha);
+      if (!Number.isSafeInteger(grossMinor) || grossMinor <= 0 ||
+          !Number.isSafeInteger(commissionRateBps) || commissionRateBps < 0 || commissionRateBps > 10000 ||
+          !Number.isFinite(exchangeRateTomanPerKarsha) || exchangeRateTomanPerKarsha <= 0) {
+        throw new BadRequestException('مبلغ، پورسانت یا نرخ تبدیل یکی از اقلام سفارش معتبر نیست.');
       }
+      const commissionMinor = Math.round(grossMinor * commissionRateBps / 10000);
+      if (!Number.isSafeInteger(commissionMinor) || commissionMinor < 0 || commissionMinor > grossMinor) {
+        throw new BadRequestException('مبلغ پورسانت یکی از اقلام سفارش معتبر نیست.');
+      }
+      commissionTotalMinor += commissionMinor;
+      exchangeRates.add(exchangeRateTomanPerKarsha);
       const stockKey = businessProductId + ':' + warehouseId;
       requiredStock.set(stockKey, (requiredStock.get(stockKey) ?? 0) + quantity);
       productIds.add(businessProductId);
@@ -415,6 +586,9 @@ export class SalesService {
         taxMinor: 0,
         totalMinor: grossMinor,
         currencyCode: 'IRR',
+        commissionRateBps,
+        commissionMinor,
+        exchangeRateTomanPerKarsha,
       });
     }
 
@@ -485,6 +659,12 @@ export class SalesService {
         paymentMethod: 'karsha',
         paymentStatus: 'held',
         settlementStatus: 'pending',
+        fulfillmentStatus: String(order.fulfillmentStatus ?? 'pending'),
+        coreOrderStatus: String(order.status ?? 'pending'),
+        grossAmountMinor: subtotalMinor,
+        commissionAmountMinor: commissionTotalMinor,
+        payoutAmountMinor: subtotalMinor - commissionTotalMinor,
+        exchangeRateTomanPerKarsha: [...exchangeRates][0],
       },
       customerId: marketplaceCustomer._id,
       customerSnapshot: { displayName: marketplaceCustomer.displayName },
