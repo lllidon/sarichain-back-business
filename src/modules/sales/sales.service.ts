@@ -445,6 +445,17 @@ export class SalesService {
     if (!invoice || Number(invoice.totalMinor) !== grossAmountMinor || String(invoice.currencyCode).toUpperCase() !== 'IRR') {
       throw new ConflictException('مبلغ تسویه سفارش با فاکتور ریالی کسب‌وکار مطابقت ندارد.');
     }
+    const sourceCommission = invoice.marketplaceSource?.commissionAmountMinor;
+    const sourcePayout = invoice.marketplaceSource?.payoutAmountMinor;
+    if ((sourceCommission != null && Number(sourceCommission) !== commissionAmountMinor) ||
+        (sourcePayout != null && Number(sourcePayout) !== payoutAmountMinor)) {
+      throw new ConflictException('پورسانت یا خالص تسویه با تصویر مالی ثبت‌شده در زمان سفارش مطابقت ندارد.');
+    }
+    const existingSettlementPayment = (invoice.payments ?? []).find((payment: any) => payment.idempotencyKey === 'dehaat-settlement:' + orderId);
+    const manualPayments = (invoice.payments ?? []).filter((payment: any) => payment.method !== 'dehaat_escrow');
+    if (manualPayments.length || (Number(invoice.paidMinor || 0) > 0 && !existingSettlementPayment)) {
+      throw new ConflictException('برای این فاکتور دریافت وجه دستی ثبت شده است؛ تسویه خودکار بدون تطبیق مالی مجاز نیست.');
+    }
 
     const journal = await this.accounting.postMarketplaceSettlement(request, invoice, settlement);
     const idempotencyKey = 'dehaat-settlement:' + orderId;
